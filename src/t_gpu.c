@@ -4,7 +4,7 @@
 #include "subench.h"
 
 #define VK_NO_PROTOTYPES
-#include "../third_party/vulkan/vulkan/vulkan_core.h"
+#include "vulkan/vulkan_core.h"   /* fourni dans third_party/vulkan */
 #include "calcul_spv.h"
 
 #include <dlfcn.h>

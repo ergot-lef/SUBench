@@ -72,7 +72,7 @@ build/calcul_spv.h: shaders/calcul.spv build/bin2c
 	build/bin2c $< subench_calcul_spv > $@
 
 build/t_gpu.o: src/t_gpu.c src/subench.h build/calcul_spv.h | build
-	$(CC) $(CFLAGS) -Wno-missing-field-initializers -c -o $@ $<
+	$(CC) $(CFLAGS) -Ithird_party/vulkan -Wno-missing-field-initializers -c -o $@ $<
 
 build/t_video.o: src/t_video.c src/subench.h | build
 	$(CC) $(CFLAGS) $(VIDEO_CFLAGS) -Wno-unused-function -c -o $@ $<
