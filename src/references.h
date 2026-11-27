@@ -1,0 +1,21 @@
+/* SUBench — résultats attendus des charges canoniques (format subench-1).
+ * Calculés une fois par « make references » (tools/references.c) ; identiques sur
+ * toutes les machines (calcul entier, octets en petit-boutiste). SHA-256 et CRC32
+ * vérifiés contre sha256sum et zlib. Licence MIT. */
+#ifndef SUBENCH_REFERENCES_H
+#define SUBENCH_REFERENCES_H
+
+#define REF_CHAINE            0x02bb6b25dbd36f31ULL
+#define REF_INDEPENDANTES     0x7d69c15710c6f234ULL
+#define REF_ENDURANCE_BLOC    0x925c910d94b99effULL
+#define REF_TEXTE             0xb30c61d671ab666fULL
+#define REF_TEXTE_TAILLE      888888890ULL
+#define REF_STRUCTURE80       0xa4b44cf280d908ccULL
+#define REF_SHA_RAM           "966e61a318c24f5a388d8966d282a070c9f55fe1f79c48f2eea8c1335295d5fc"
+#define REF_CRC_RAM           "96c6ad42"
+#define REF_XXH_RAM           "38dfaea78dea1746"
+#define REF_SHA_FICHIER       "3fcfe752177eb707db2ff856f3bd95f201cb6632ea81694c63cd9187a21a7bc5"
+#define REF_ZIP               0xe1d9d3aa4a6eb70dULL
+#define REF_ZIP_TAILLE        156968513ULL
+
+#endif
