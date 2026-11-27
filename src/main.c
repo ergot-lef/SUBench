@@ -105,8 +105,17 @@ static void pause_thermique(double temp_depart)
 
 int main(int argc, char **argv)
 {
+    /* Tesseract utilise OpenMP, qui lit ses réglages au chargement de la bibliothèque,
+     * avant main() : on relance donc le programme une fois avec les bons réglages.
+     * Un moteur OCR = un thread ; le parallélisme est géré par SUBench (ocr.nt). */
+    const char *omp = getenv("OMP_THREAD_LIMIT");
+    if (!omp || strcmp(omp, "1") != 0) {
+        setenv("OMP_THREAD_LIMIT", "1", 1);
+        setenv("OMP_NUM_THREADS", "1", 1);
+        setenv("OMP_WAIT_POLICY", "PASSIVE", 1);
+        execv("/proc/self/exe", argv);       /* en cas d'échec, on continue tel quel */
+    }
     setenv("TZ", "UTC0", 1);         /* dates du ZIP identiques partout */
-    setenv("OMP_THREAD_LIMIT", "1", 1);   /* Tesseract : un thread par moteur, parallélisme géré par SUBench */
     tzset();
     setvbuf(stdout, NULL, _IOLBF, 0);
 
