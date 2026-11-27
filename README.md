@@ -14,17 +14,18 @@ SUBench measures what a machine actually does, **in seconds, GB/s and joules**, 
 
 The program interface and reports are in French; test IDs are stable identifiers.
 
-## Status: phase 1 (Linux)
+## Status: phases 1 and 2 (Linux)
 
 | Family | Tests |
 | --- | --- |
 | Compute | dependent addition chain, independent additions, sieve of Eratosthenes (fixed work and 30 s counter), 2,000-equation linear system, text file generation and write |
+| Threads | SMT (hyper-threading) gain, scaling from 1 to N threads, core sharing, big / little cores (speed and energy) |
 | Memory | L1/L2/L3/RAM cache staircase, 80 MiB working set, RAM read, write and copy bandwidth |
 | Storage | sequential write and read (direct I/O verified), small files, SSD fast cache |
-| Everyday | SHA-256, CRC32 and xxHash64 in memory, ZIP compression, file checksum from disk |
+| Everyday | SHA-256, CRC32 and xxHash64 in memory, ZIP compression, file checksum from disk, 50-page PDF export, MP3 encoding, OCR of 6 scanned pages at 600 DPI |
 | Endurance | full CPU load, second-by-second curve (throttling) |
 
-Compute and memory tests run on **1 core** and on **all cores**. Planned next: SMT and core families, PDF, audio, OCR, detailed energy, Android (Termux), hardware acceleration, Vulkan GPU, PS Vita.
+Compute and memory tests run on **1 core** and on **all cores**. Planned next: Android (Termux), hardware acceleration (AES, SHA, vector, AI), Vulkan GPU, video encoding, SSD endurance, PS Vita.
 
 ## Build and run
 
@@ -35,12 +36,14 @@ make
 ./subench
 ```
 
-You need a C compiler (`clang` or `gcc`) and `make`. Without options, a menu offers the profiles:
+You need a C compiler (`clang` or `gcc`) and `make`. For the OCR module, also install Tesseract and Leptonica with their headers (`tesseract` and `leptonica` on Arch/CachyOS, `libtesseract-dev` on Debian/Ubuntu); without them SUBench still builds and reports OCR as "non disponible". Keep the `data/` folder next to the program (French Tesseract model).
+
+Without options, a menu offers the profiles:
 
 | Profile | Indicative duration (i7-4770K) | Content |
 | --- | --- | --- |
 | Express | about 5 to 10 min | compute on 1 and all cores, cache staircase, RAM bandwidth, sequential storage, hashes, ZIP, 60 s endurance |
-| Standard | 20 to 40 min | everything, with 300 s endurance and SSD cache test (20 GiB written) |
+| Standard | 30 to 45 min | everything: threads and SMT, PDF, MP3, OCR, 300 s endurance, SSD cache test (20 GiB written) |
 
 Useful options:
 
@@ -65,7 +68,7 @@ Each run creates in `subench-resultats/`:
 The program never makes them up: it states the reason.
 
 - **CPU energy (RAPL)**: readable by root only on most distributions. To allow it until reboot: `sudo chmod o+r /sys/class/powercap/intel-rapl:0/energy_uj`.
-- **RAM module details**: DMI tables are root-only (decoding planned for phase 2).
+- **RAM module details** (slot, size, type, speed, maker, part number): DMI tables are root-only. Running `sudo ./subench` makes them readable.
 
 ## Documentation
 
@@ -74,4 +77,4 @@ The program never makes them up: it states the reason.
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Includes [miniz](https://github.com/richgel999/miniz) (MIT).
+MIT, see [LICENSE](LICENSE). Bundled third-party code and data, each with its license in its folder: [miniz](https://github.com/richgel999/miniz) (MIT), [stb](https://github.com/nothings/stb) (public domain), [Shine](https://github.com/toots/shine) (LGPL 2), French [tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) model (Apache 2.0), DejaVu Serif font (Bitstream Vera free license).

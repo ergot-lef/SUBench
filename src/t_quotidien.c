@@ -120,7 +120,7 @@ static const char *VOCABULAIRE[] = {
     "chercher", "voir", "savoir", "pouvoir", "vouloir", "faire", "aller", "venir", "prendre", "mettre",
     NULL};
 
-static void texte_genere(rng_t *r, uint8_t *buf, size_t n)
+void texte_genere(rng_t *r, uint8_t *buf, size_t n)
 {
     int nb = 0;
     while (VOCABULAIRE[nb]) nb++;

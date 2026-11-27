@@ -552,19 +552,72 @@ void sys_identite_json(FILE *f, const char *dossier)
     fputs("\"ram\": {\n", f);
     jkn(f, "totale_octets", memtotal > 0 ? (double)memtotal * 1024.0 : -1, 1);
     const char *barrettes = "non accessible : droits admin requis (tables DMI type 17)";
-    DIR *dmi = opendir("/sys/firmware/dmi/entries");
+    const char *dossier_dmi = getenv("SUBENCH_DMI") ? getenv("SUBENCH_DMI") : "/sys/firmware/dmi/entries";
+    DIR *dmi = opendir(dossier_dmi);
+    int lisibles = 0;
+    char detail[8192];
+    size_t dpos = 0;
+    detail[0] = 0;
     if (!dmi) barrettes = "non disponible (pas de tables DMI)";
     else {
         struct dirent *e;
-        while ((e = readdir(dmi)))
-            if (strncmp(e->d_name, "17-", 3) == 0) {
-                char ch[PATH_MAX];
-                snprintf(ch, sizeof ch, "/sys/firmware/dmi/entries/%s/raw", e->d_name);
-                if (access(ch, R_OK) == 0) barrettes = "lisible (decodage prevu en phase 2)";
-                break;
+        while ((e = readdir(dmi))) {
+            if (strncmp(e->d_name, "17-", 3) != 0) continue;
+            char ch[PATH_MAX];
+            snprintf(ch, sizeof ch, "%s/%s/raw", dossier_dmi, e->d_name);
+            FILE *rf = fopen(ch, "rb");
+            if (!rf) continue;
+            unsigned char raw[1024];
+            size_t n = fread(raw, 1, sizeof raw, rf);
+            fclose(rf);
+            if (n < 0x17 || raw[0] != 17) continue;
+            lisibles++;
+            int lg = raw[1];
+            /* chaînes après la zone formatée, numérotées à partir de 1 */
+            const char *chaines[16] = {0};
+            int nc = 0;
+            for (size_t k = (size_t)lg; k < n && nc < 15 && raw[k];) {
+                chaines[++nc] = (const char *)raw + k;
+                k += strlen((const char *)raw + k) + 1;
             }
+#define CH(i) ((i) > 0 && (i) <= nc && chaines[i] ? chaines[i] : "")
+            unsigned taille = raw[0x0C] | raw[0x0D] << 8;
+            double mio = 0;
+            if (taille == 0x7FFF && lg >= 0x20) mio = (double)(raw[0x1C] | raw[0x1D] << 8 | raw[0x1E] << 16 | (unsigned)raw[0x1F] << 24);
+            else if (taille != 0 && taille != 0xFFFF) mio = (taille & 0x8000) ? (taille & 0x7FFF) / 1024.0 : taille;
+            static const struct { int c; const char *n; } types[] = {{0x12, "DDR"}, {0x13, "DDR2"}, {0x18, "DDR3"},
+                {0x1A, "DDR4"}, {0x1B, "LPDDR"}, {0x1C, "LPDDR2"}, {0x1D, "LPDDR3"}, {0x1E, "LPDDR4"}, {0x22, "DDR5"},
+                {0x23, "LPDDR5"}, {0, NULL}};
+            const char *type = "?";
+            for (int k = 0; types[k].n; k++)
+                if (types[k].c == raw[0x12]) type = types[k].n;
+            unsigned vit = n > 0x16 ? (raw[0x15] | raw[0x16] << 8) : 0;
+            unsigned conf = (lg > 0x21 && n > 0x21) ? (raw[0x20] | raw[0x21] << 8) : 0;
+            char un[1024], b1[128], b2[128], b3[128], b4[128];
+            snprintf(b1, sizeof b1, "%s", CH(raw[0x10]));
+            snprintf(b2, sizeof b2, "%s", n > 0x17 ? CH(raw[0x17]) : "");
+            snprintf(b3, sizeof b3, "%s", n > 0x1A ? CH(raw[0x1A]) : "");
+            snprintf(b4, sizeof b4, "%s", CH(raw[0x11]));
+#undef CH
+            for (char *q = b1; *q; q++) if (*q == '"' || *q == '\\') *q = ' ';
+            for (char *q = b2; *q; q++) if (*q == '"' || *q == '\\') *q = ' ';
+            for (char *q = b3; *q; q++) if (*q == '"' || *q == '\\') *q = ' ';
+            for (char *q = b4; *q; q++) if (*q == '"' || *q == '\\') *q = ' ';
+            snprintf(un, sizeof un,
+                     "%s{\"emplacement\": \"%s\", \"banque\": \"%s\", \"taille_mio\": %.0f, \"type\": \"%s\", "
+                     "\"vitesse_mts\": %u, \"vitesse_configuree_mts\": %u, \"fabricant\": \"%s\", \"reference\": \"%s\"}",
+                     dpos ? ", " : "", b1, b4, mio, mio > 0 ? type : "vide", vit, conf, b2, b3);
+            if (dpos + strlen(un) + 1 < sizeof detail) {
+                memcpy(detail + dpos, un, strlen(un) + 1);
+                dpos += strlen(un);
+            }
+        }
         closedir(dmi);
+        if (lisibles) barrettes = "lisible (tables DMI type 17)";
     }
+    fputs("\"barrettes_detail\": [", f);
+    fputs(detail, f);
+    fputs("],\n", f);
     jkv(f, "barrettes", barrettes, 0);
     fputs("\n},\n", f);
 

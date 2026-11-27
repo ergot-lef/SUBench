@@ -189,6 +189,10 @@ extern const test_def TESTS_MEM[];
 extern const test_def TESTS_STOCKAGE[];
 extern const test_def TESTS_QUOTIDIEN[];
 extern const test_def TESTS_ENDURANCE[];
+extern const test_def TESTS_SMT[];
+extern const test_def TESTS_DOCUMENTS[];
+extern const test_def TESTS_OCR[];
+void topologie_json(FILE *f);
 
 /* fin de liste : id == NULL */
 

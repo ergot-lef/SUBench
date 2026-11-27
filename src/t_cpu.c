@@ -86,6 +86,24 @@ static void run_chaine(const test_def *t, contexte_t *c, void *etat, passe_t *p)
     free(a);
 }
 
+/* Exécute la chaîne (indep = 0) ou les additions indépendantes (indep = 1) sur n
+ * threads fixés ; retourne le temps et vérifie chaque résultat. Sert aussi aux tests SMT. */
+double chaine_parallele(int indep, int n, const int *cpus, passe_t *p, int *ok)
+{
+    if (n > 1024) n = 1024;
+    arg_chaine_t *a = calloc(1, sizeof *a);
+    a->indep = indep;
+    double t0 = maintenant();
+    lancer_threads(n, cpus, corps_chaine, a, p);
+    double dt = maintenant() - t0;
+    uint64_t attendu = indep ? REF_INDEPENDANTES : REF_CHAINE;
+    *ok = 1;
+    for (int i = 0; i < n; i++)
+        if (a->res[i] != attendu) *ok = 0;
+    free(a);
+    return dt;
+}
+
 /* ================================================================ crible d'Ératosthène */
 #define SEG_OCTETS (256 * 1024)              /* un octet par nombre impair */
 #define SEG_PLAGE  (2ULL * SEG_OCTETS)        /* 524 288 entiers par bloc */
@@ -240,6 +258,22 @@ static void run_crible_chrono(const test_def *t, contexte_t *c, void *etat, pass
     p->valide = (tot == 50847534ULL);
     snprintf(p->validation, sizeof p->validation, "%s : %llu premiers jusqu'a 10^9, attendu 50 847 534",
              p->valide ? "conforme" : "NON CONFORME", (unsigned long long)tot);
+}
+
+/* Crible jusqu'à 10^9 sur n threads (blocs répartis dynamiquement). Sert à la montée en charge. */
+double crible_parallele(int n, const int *cpus, passe_t *p, uint64_t *total)
+{
+    preparer_base();
+    arg_crible_t a;
+    atomic_init(&a.suivant, 0);
+    atomic_init(&a.total, 0);
+    a.limite = CRIBLE_LIMITE;
+    a.nb_blocs = (CRIBLE_LIMITE + 1 + SEG_PLAGE - 1) / SEG_PLAGE;
+    double t0 = maintenant();
+    lancer_threads(n, cpus, corps_crible, &a, p);
+    double dt = maintenant() - t0;
+    *total = atomic_load(&a.total);
+    return dt;
 }
 
 #define COMPTEUR_S 30.0

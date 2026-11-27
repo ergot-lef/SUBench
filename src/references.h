@@ -17,5 +17,11 @@
 #define REF_SHA_FICHIER       "3fcfe752177eb707db2ff856f3bd95f201cb6632ea81694c63cd9187a21a7bc5"
 #define REF_ZIP               0xe1d9d3aa4a6eb70dULL
 #define REF_ZIP_TAILLE        156968513ULL
+#define REF_PDF               0x74eb275f82fee72dULL
+#define REF_PDF_TAILLE        7295345ULL
+#define REF_MP3               0x204030c11c95e097ULL
+#define REF_MP3_TAILLE        9600523ULL
+#define REF_PAGES_OCR         0x4d09285b8f9eb3c6ULL
+#define REF_MODELE_FRA        "ced037562e8c80c13122dece28dd477d399af80911a28791a66a63ac1e3445ca"
 
 #endif

@@ -31,6 +31,9 @@ Graine globale : `SUBENCH_GRAINE = 0x5355424E43480001`. Chaque usage la combine 
 | Fichier n° i des petits fichiers | `SUBENCH_GRAINE ^ (0x50E717 + i)` |
 | Données des empreintes en mémoire | `SUBENCH_GRAINE ^ 0x4A54` |
 | Dossier de référence du ZIP | `SUBENCH_GRAINE ^ 0x21F` |
+| Photos et textes du PDF | `SUBENCH_GRAINE ^ 0x9DF` |
+| Signal audio | `SUBENCH_GRAINE ^ 0xA0D10` |
+| Page OCR n° n (0 à 5) | `SUBENCH_GRAINE ^ (0x0C40 + n)` |
 
 ## 3. Protocole
 
@@ -55,6 +58,9 @@ Graine globale : `SUBENCH_GRAINE = 0x5355424E43480001`. Chaque usage la combine 
 | Options | `-O2 -std=c11 -ffp-contract=off`, cible de base de l'architecture (pas de `-march=native`) |
 | Calcul pur (`t_cpu.c`) | Vectorisation automatique interdite : `-fno-vectorize -fno-slp-vectorize` (Clang) ou `-fno-tree-vectorize` (GCC) |
 | Compression | miniz 3.0.2 (MIT), intégrée au programme |
+| JPEG et rendu de police | stb_image_write et stb_truetype (domaine public), intégrés |
+| MP3 | Shine (LGPL 2), intégré, calcul en virgule fixe |
+| OCR | Tesseract et Leptonica du système (version notée dans le JSON), modèle `fra.traineddata` de tessdata_fast fourni dans `data/` (SHA-256 `ced03756…45ca`) |
 
 ## 5. Charges et validations
 
@@ -68,6 +74,18 @@ Graine globale : `SUBENCH_GRAINE = 0x5355424E43480001`. Chaque usage la combine 
 | `cpu.crible.compteur` | Même crible pendant 30 s sur un cœur ; bloc terminé après l'échéance ignoré | Exacte : 3 blocs tirés au sort recomptés par Miller-Rabin déterministe (12 premières bases) | — |
 | `cpu.gauss` | Matrice 2 000 × 2 000 double, valeurs uniformes dans [−1, 1], diagonale + 2 000 ; second membre b = A·x avec xᵢ = 1 + (i mod 7) × 0,125 ; Gauss avec pivot partiel, stockage par lignes | Tolérance : résidu ‖Ax − b‖∞ / (‖A‖∞ ‖x‖∞) < 10⁻¹² | — |
 | `cpu.texte` | Entiers 0 à 99 999 999 en décimal, un par ligne, blocs de 1 Mio, xxHash64 calculé au fil de l'eau | Exacte | `0xb30c61d671ab666f`, 888 888 890 octets |
+
+### Threads, SMT et familles de cœurs
+
+| Test | Charge canonique | Validation |
+| --- | --- | --- |
+| `smt.gain` | `cpu.chaine` puis `cpu.indep`, un thread par cœur physique puis un par CPU logique (chaque thread fait la charge complète) ; gain = débit tous threads / débit cœurs physiques − 1 | Exacte |
+| `smt.montee` | `cpu.crible` jusqu'à 10⁹ avec 1 à N threads (tous les points jusqu'à 16 threads, sinon 1, 2, 4, 1re famille, cœurs physiques, maximum), cœurs physiques remplis d'abord | Exacte |
+| `smt.partage` | `cpu.indep` sur 2 threads : les deux threads d'un même cœur, puis deux cœurs | Exacte |
+| `famille.un` | `cpu.indep` sur le premier CPU de chaque famille | Exacte |
+| `famille.entiere` | `cpu.indep` sur tous les CPU d'une famille | Exacte |
+
+**Détection des familles**, dans cet ordre : PMU `cpu_core` / `cpu_atom` (Intel hybride), `cpu_capacity` du noyau, modèle de cœur (`CPU part`), fréquence maximale. La méthode retenue est écrite dans `topologie_coeurs.methode`. Sans SMT ou avec une seule famille, ces tests sont « non disponible ».
 
 ### Mémoire
 
@@ -98,6 +116,9 @@ Graine globale : `SUBENCH_GRAINE = 0x5355424E43480001`. Chaque usage la combine 
 | `hash.sha256` | 3 814 Mio pseudo-aléatoires en mémoire | Exacte | `966e61a3…d5fc` (vérifié avec `sha256sum`) |
 | `hash.crc32` | Mêmes données, CRC32 IEEE | Exacte | `96c6ad42` (vérifié avec zlib) |
 | `hash.xxh64` | Mêmes données, xxHash64 graine 0 | Exacte | `38dfaea78dea1746` |
+| `pdf` | 50 pages A4, PDF 1.4 : photo 1240 × 877 en JPEG qualité 85 (stb_image_write), environ 3 000 caractères par page en lignes de 95 caractères, Flate niveau 6 ; police Helvetica standard non embarquée ; aucune date | Exacte | `0x74eb275f82fee72d`, 7 295 345 octets |
+| `audio.mp3` | 600 s de signal stéréo 44,1 kHz 16 bits généré en entiers (3 oscillateurs, accord changé toutes les 0,5 s, bruit), MP3 128 kbit/s stéréo avec Shine | Exacte | `0x204030c11c95e097`, 9 600 523 octets |
+| `ocr.1t`, `ocr.nt` | 6 pages A4 à 600 DPI en niveaux de gris (2 texte seul, 2 mixtes, 2 photo + légende), DejaVu Serif 11 pt, inclinaisons 0,6 / −0,8 / 0,4 / −0,5 / 0,7 / −0,3°, grain ±3 ; redressement Leptonica `pixDeskew` puis Tesseract LSTM, segmentation automatique, 600 DPI déclarés | Qualité : caractères corrects ≥ 98 % valide, ≥ 90 % dégradé ; pages contrôlées par empreinte | pages `0x4d09285b8f9eb3c6` ; 99,97 % sur la machine de référence |
 | `zip` | 16 binaires de 4 Mio, 24 images PPM 1024 × 1024, 24 textes de 4 Mio ; Deflate niveau 6, 1 thread, ordre alphabétique, date 1980-01-01 00:00 UTC | Exacte : empreinte de l'archive + chaque fichier décompressé | `0xe1d9d3aa4a6eb70d`, 156 968 513 octets (archive vérifiée avec Python `zipfile`) |
 
 ### Endurance
@@ -113,6 +134,8 @@ Perte de performance : moyenne des 10 premières secondes contre les 10 dernièr
 - **Crible en mode Compteur :** la validation par table de référence est remplacée par un recomptage de 3 blocs tirés au sort avec un test de primalité indépendant (Miller-Rabin). Une table aurait dû grandir avec la vitesse des futures machines.
 - **Empreintes en mémoire :** 3 814 Mio au lieu de 4 000 000 000 octets, pour utiliser la même taille que le fichier de stockage.
 - **Gros fichier :** 3 814 Mio, un nombre entier de blocs de 1 Mio, indispensable pour l'accès direct.
+- **PDF :** police Helvetica standard non embarquée (une police embarquée demanderait un sous-ensemble TrueType ; prévu plus tard).
+- **OCR :** pas de détection d'orientation (les pages sont droites, seulement inclinées), contrairement à `--rotate-pages` d'OCRmyPDF dans Numeriser. Les pages sont générées plutôt que fournies dans un pack, ce qui garantit des pages identiques et un texte de référence exact.
 - **`sto.checksum_disque`** est lancé avec les tests du quotidien, après `hash.sha256`, pour pouvoir dire si le goulot est le disque ou le CPU.
 
 ## 7. Format JSON (`subench-1`)
@@ -124,8 +147,10 @@ Perte de performance : moyenne des 10 premières secondes contre les 10 dernièr
   "machine": { "nom_hote", "os", "noyau", "architecture", "fabricant", "produit", "carte_mere",
                "cpu": { "modele", "cpus_logiques", "topologie": [...], "coeurs_physiques", "threads_par_coeur",
                         "freq_max_mhz", "freq_min_mhz", "gouverneur", "caches": [...], "jeux_instructions": [...] },
-               "ram": { "totale_octets", "barrettes" }, "gpu": [...],
+               "ram": { "totale_octets", "barrettes", "barrettes_detail": [ { "emplacement", "banque", "taille_mio", "type",
+                        "vitesse_mts", "vitesse_configuree_mts", "fabricant", "reference" } ] }, "gpu": [...],
                "stockage": { "dossier_test", "systeme_fichiers", "disque", "modele", "lien_pcie_actuel", ... } },
+  "topologie_coeurs": { "smt", "coeurs_physiques", "methode", "familles": [ { "nom", "cpus", "freq_max_mhz" } ] },
   "conditions": { "repos_atteint", "attente_repos_s", "temperature_depart_c", "alimentation", "gouverneur",
                   "energie", "cpu_un_coeur", "endurance_s" },
   "tests": [ { "id", "nom", "famille", "methode", "mode", "threads",

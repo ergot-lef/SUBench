@@ -106,6 +106,7 @@ static void pause_thermique(double temp_depart)
 int main(int argc, char **argv)
 {
     setenv("TZ", "UTC0", 1);         /* dates du ZIP identiques partout */
+    setenv("OMP_THREAD_LIMIT", "1", 1);   /* Tesseract : un thread par moteur, parallélisme géré par SUBench */
     tzset();
     setvbuf(stdout, NULL, _IOLBF, 0);
 
@@ -131,9 +132,12 @@ int main(int argc, char **argv)
     }
 
     famille_t fam[] = {{TESTS_CPU, NULL, "Calcul"},
+                       {TESTS_SMT, NULL, "Threads, SMT et familles de coeurs"},
                        {TESTS_MEM, NULL, "Memoire"},
                        {TESTS_STOCKAGE, NULL, "Stockage"},
                        {TESTS_QUOTIDIEN, &TEST_CHECKSUM_DISQUE, "Quotidien"},
+                       {TESTS_DOCUMENTS, NULL, "Documents (PDF, audio)"},
+                       {TESTS_OCR, NULL, "OCR"},
                        {TESTS_ENDURANCE, NULL, "Endurance"}};
     int nf = (int)(sizeof fam / sizeof fam[0]);
     if (liste) {
@@ -158,7 +162,7 @@ int main(int argc, char **argv)
     } else {
         printf("\nChoisis un profil :\n"
                "  1. Express  (environ 5 min sur le PC de reference)\n"
-               "  2. Standard (20 a 40 min)\n"
+               "  2. Standard (30 a 45 min)\n"
                "  3. Lister les tests\n"
                "  0. Quitter\n> ");
         fflush(stdout);
@@ -238,6 +242,8 @@ int main(int argc, char **argv)
     fputs(", \"miniz\": ", json); json_chaine(json, "3.0.2");
     fputs("},\n\"machine\": ", json);
     sys_identite_json(json, ctx.dossier);
+    fputs(",\n\"topologie_coeurs\": ", json);
+    topologie_json(json);
     fputs(",\n\"conditions\": {", json);
     fputs("\"repos_atteint\": ", json); fputs(repos ? "true" : "false", json);
     fputs(", \"attente_repos_s\": ", json); json_nombre(json, attente);

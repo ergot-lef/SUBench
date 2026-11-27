@@ -16,6 +16,8 @@ void remplir_structure80(uint64_t *a);
 void remplir_hash(uint8_t *buf);
 void stockage_reference_sha(char out[65]);
 int references_zip(uint64_t *emp, size_t *taille);
+int references_documents(uint64_t *pdf, size_t *pdf_taille, uint64_t *mp3, size_t *mp3_taille);
+uint64_t references_pages_ocr(void);
 
 int main(void)
 {
@@ -58,6 +60,27 @@ int main(void)
     if (references_zip(&emp, &tz) == 0) {
         printf("#define REF_ZIP               0x%016llxULL\n", (unsigned long long)emp);
         printf("#define REF_ZIP_TAILLE        %zuULL\n", tz);
+    }
+    uint64_t pdf, mp3;
+    size_t tp, tm;
+    if (references_documents(&pdf, &tp, &mp3, &tm) == 0) {
+        printf("#define REF_PDF               0x%016llxULL\n", (unsigned long long)pdf);
+        printf("#define REF_PDF_TAILLE        %zuULL\n", tp);
+        printf("#define REF_MP3               0x%016llxULL\n", (unsigned long long)mp3);
+        printf("#define REF_MP3_TAILLE        %zuULL\n", tm);
+    }
+    printf("#define REF_PAGES_OCR         0x%016llxULL\n", (unsigned long long)references_pages_ocr());
+    FILE *mf = fopen("data/fra.traineddata", "rb");
+    if (mf) {
+        sha256_t ms;
+        uint8_t md[32], b[65536];
+        size_t r;
+        sha256_init(&ms);
+        while ((r = fread(b, 1, sizeof b, mf)) > 0) sha256_maj(&ms, b, r);
+        fclose(mf);
+        sha256_fin(&ms, md);
+        sha256_hex(md, hex);
+        printf("#define REF_MODELE_FRA        \"%s\"\n", hex);
     }
     return 0;
 }

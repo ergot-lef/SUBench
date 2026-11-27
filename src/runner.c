@@ -127,11 +127,11 @@ int executer_test(const test_def *t, contexte_t *c, FILE *json, int premier)
             faites++;
             if (p->nb_metriques > 0)
                 printf("  Passe %d/%d : %s = %.4g %s%s\n", i + 1, nb, p->m[0].libelle, p->m[0].valeur,
-                       p->m[0].unite, p->statut != STATUT_VALIDE ? "  (echec)" : (p->valide ? "" : "  (INVALIDE)"));
+                       p->m[0].unite, (p->statut != STATUT_VALIDE && p->statut != STATUT_DEGRADE) ? "  (echec)" : (p->valide ? (p->statut == STATUT_DEGRADE ? "  (degrade)" : "") : "  (INVALIDE)"));
             else
                 printf("  Passe %d/%d : %s\n", i + 1, nb, p->raison[0] ? p->raison : "pas de resultat");
             fflush(stdout);
-            if (p->statut != STATUT_VALIDE) break;   /* échec : inutile d'insister */
+            if (p->statut != STATUT_VALIDE && p->statut != STATUT_DEGRADE) break;   /* échec : inutile d'insister */
         }
     }
     if (t->teardown) t->teardown(t, c, etat);
@@ -144,6 +144,17 @@ int executer_test(const test_def *t, contexte_t *c, FILE *json, int premier)
         raison = diag.raison;
     } else {
         for (int i = 0; i < faites; i++) {
+            if (passes[i].statut == STATUT_DEGRADE) {
+                if (statut == STATUT_VALIDE) {
+                    statut = STATUT_DEGRADE;
+                    raison = passes[i].raison;
+                }
+                if (!passes[i].valide) {
+                    statut = STATUT_INVALIDE;
+                    raison = passes[i].validation;
+                }
+                continue;
+            }
             if (passes[i].statut != STATUT_VALIDE) {
                 statut = passes[i].statut;
                 raison = passes[i].raison;
@@ -209,7 +220,7 @@ int executer_test(const test_def *t, contexte_t *c, FILE *json, int premier)
     jk(json, "passes_faites"); fprintf(json, "%d,\n", faites);
     jk(json, "similaire"); fputs(similaire ? "true" : "false", json); fputs(",\n", json);
     jk(json, "validation"); fputs("{", json);
-    jk(json, "ok"); fputs(statut == STATUT_VALIDE ? "true" : "false", json); fputs(", ", json);
+    jk(json, "ok"); fputs((statut == STATUT_VALIDE || statut == STATUT_DEGRADE) ? "true" : "false", json); fputs(", ", json);
     jk(json, "detail"); json_chaine(json, faites ? passes[ipm].validation : ""); fputs("},\n", json);
 
     jk(json, "metriques"); fputs("[\n", json);
@@ -292,5 +303,5 @@ int executer_test(const test_def *t, contexte_t *c, FILE *json, int premier)
 
     for (int i = 0; i < faites; i++)
         for (int s = 0; s < passes[i].nb_series; s++) free(passes[i].series[s]);
-    return statut == STATUT_VALIDE ? 0 : 1;
+    return (statut == STATUT_VALIDE || statut == STATUT_DEGRADE) ? 0 : 1;
 }

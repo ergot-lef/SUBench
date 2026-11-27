@@ -1,6 +1,6 @@
 # SUBench — compilation (Linux, Android/Termux).
-#   make              → ./subench
-#   make references   → recalcule src/references.h (seulement si une charge change)
+#   make              → ./subench (module OCR inclus si Tesseract et Leptonica sont installés)
+#   make references   → recalcule les valeurs de src/references.h (seulement si une charge change)
 #   make clean
 
 CC ?= cc
@@ -22,16 +22,29 @@ CFLAGS   ?=
 CFLAGS   += $(OPTIONS) -D_GNU_SOURCE -pthread -Wall -Wextra -Ibuild -Isrc
 LDFLAGS  += -pthread -lm
 
-SRC := src/main.c src/runner.c src/util.c src/hash.c src/json.c src/sys_linux.c src/report.c \
-       src/t_mem.c src/t_stockage.c src/t_quotidien.c src/t_endurance.c
+# Module OCR : Tesseract + Leptonica, détectés par pkg-config
+OCR := $(shell pkg-config --exists tesseract lept 2>/dev/null && echo 1)
+ifeq ($(OCR),1)
+  OCR_CFLAGS := -DAVEC_TESSERACT $(shell pkg-config --cflags tesseract lept)
+  OCR_LIBS   := $(shell pkg-config --libs tesseract lept)
+  OCR_ETAT   := module OCR : Tesseract $(shell pkg-config --modversion tesseract)
+else
+  OCR_ETAT   := module OCR : absent (installer tesseract et leptonica pour l'activer)
+endif
+
+SRC := src/main.c src/runner.c src/util.c src/hash.c src/json.c src/sys_linux.c src/report.c src/topologie.c \
+       src/t_mem.c src/t_stockage.c src/t_quotidien.c src/t_endurance.c src/t_smt.c src/t_documents.c
 MINIZ := third_party/miniz/miniz.c third_party/miniz/miniz_tdef.c third_party/miniz/miniz_tinfl.c \
          third_party/miniz/miniz_zip.c
-OBJ := $(SRC:src/%.c=build/%.o) build/t_cpu.o $(MINIZ:third_party/miniz/%.c=build/miniz_%.o)
+SHINE := $(wildcard third_party/shine/*.c)
+OBJ := $(SRC:src/%.c=build/%.o) build/t_cpu.o build/t_ocr.o \
+       $(MINIZ:third_party/miniz/%.c=build/miniz_%.o) $(SHINE:third_party/shine/%.c=build/shine_%.o)
 
-DEF_OPTIONS := -DSUBENCH_CFLAGS='"$(OPTIONS) ; calcul : $(SANS_VECTO)"'
+DEF_OPTIONS := -DSUBENCH_CFLAGS='"$(OPTIONS) ; calcul : $(SANS_VECTO) ; $(OCR_ETAT)"'
 
 subench: $(OBJ)
-	$(CC) -o $@ $(OBJ) $(LDFLAGS)
+	$(CC) -o $@ $(OBJ) $(OCR_LIBS) $(LDFLAGS)
+	@echo "SUBench compile ($(OCR_ETAT))"
 
 build:
 	mkdir -p build
@@ -41,6 +54,9 @@ build/bin2c: tools/bin2c.c | build
 
 build/viewer_html.h: web/rapport.html build/bin2c
 	build/bin2c $< subench_viewer_html > $@
+
+build/police_ttf.h: data/DejaVuSerif.ttf build/bin2c
+	build/bin2c $< subench_police_ttf > $@
 
 build/report.o: src/report.c build/viewer_html.h src/subench.h
 	$(CC) $(CFLAGS) -c -o $@ $<
@@ -52,17 +68,26 @@ build/main.o: src/main.c src/subench.h src/runner.h | build
 build/t_cpu.o: src/t_cpu.c src/subench.h src/references.h | build
 	$(CC) $(CFLAGS) $(SANS_VECTO) -c -o $@ $<
 
+build/t_ocr.o: src/t_ocr.c src/subench.h src/references.h build/police_ttf.h | build
+	$(CC) $(CFLAGS) $(OCR_CFLAGS) -Wno-unused-function -c -o $@ $<
+
+build/t_documents.o: src/t_documents.c src/subench.h src/references.h | build
+	$(CC) $(CFLAGS) -Wno-missing-field-initializers -Wno-sign-compare -c -o $@ $<
+
 build/%.o: src/%.c src/subench.h src/references.h | build
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 build/miniz_%.o: third_party/miniz/%.c | build
 	$(CC) -O2 -std=c11 -D_GNU_SOURCE -w -c -o $@ $<
 
+build/shine_%.o: third_party/shine/%.c | build
+	$(CC) -O2 -std=c11 -ffp-contract=off -w -c -o $@ $<
+
 references: build/references
 	build/references
 
 build/references: tools/references.c $(filter-out build/main.o,$(OBJ))
-	$(CC) $(CFLAGS) -o $@ tools/references.c $(filter-out build/main.o,$(OBJ)) $(LDFLAGS)
+	$(CC) $(CFLAGS) -o $@ tools/references.c $(filter-out build/main.o,$(OBJ)) $(OCR_LIBS) $(LDFLAGS)
 
 clean:
 	rm -rf build subench
