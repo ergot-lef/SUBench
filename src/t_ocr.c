@@ -417,7 +417,11 @@ static void corps_ocr(int idx, void *arg)
         TessBaseAPISetSourceResolution(api, 600);
         char *texte = TessBaseAPIGetUTF8Text(api);
         o->temps[i] = maintenant() - a;
-        pixFindSkew(o->pix[i], &angle, &conf);                 /* hors mesure : angle trouvé */
+        PIX *nb = pixConvertTo1(o->pix[i], 160);               /* hors mesure : angle trouvé */
+        if (nb) {
+            pixFindSkew(nb, &angle, &conf);
+            pixDestroy(&nb);
+        }
         o->angle[i] = angle;
         o->q[i] = comparer(o->verite[i], texte);
         TessDeleteText(texte);
@@ -455,7 +459,8 @@ static void run_ocr(const test_def *t, contexte_t *c, void *etat, passe_t *p)
     qmots /= lref;
     metrique(p, "temps", t->threads == 1 ? "Temps des 6 pages" : "Temps des 6 pages (pages en parallele)", "s", 0,
              t->threads == 1 ? somme : total);
-    metrique(p, "temps_page", "Temps moyen par page (un thread)", "s", 0, somme / OCR_PAGES);
+    metrique(p, "temps_page", t->threads == 1 ? "Temps moyen par page" : "Temps moyen par page (pages traitees en parallele)",
+             "s", 0, somme / OCR_PAGES);
     metrique(p, "precision_car", "Caracteres correctement reconnus", "%", 1, qcar);
     metrique(p, "precision_mots", "Mots correctement reconnus", "%", 1, qmots);
     if (t->threads == 1) {
@@ -482,7 +487,7 @@ static void run_ocr(const test_def *t, contexte_t *c, void *etat, passe_t *p)
     size_t pos = 0;
     for (int i = 0; i < OCR_PAGES; i++)
         pos += (size_t)snprintf(angles + pos, sizeof angles - pos, "%s%.2f", i ? " ; " : "", o->angle[i]);
-    passe_info(p, "inclinaison", "angles mesures (degres) : %s ; appliques : 0,6 ; -0,8 ; 0,4 ; -0,5 ; 0,7 ; -0,3",
+    passe_info(p, "inclinaison", "correction trouvee par Leptonica (degres) : %s ; inclinaisons appliquees : 0,6 ; -0,8 ; 0,4 ; -0,5 ; 0,7 ; -0,3",
                angles);
 }
 
