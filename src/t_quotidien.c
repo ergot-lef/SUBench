@@ -273,7 +273,7 @@ static void run_zip(const test_def *t, contexte_t *c, void *etat, passe_t *p)
              "%s : archive %016llx (attendue %016llx), %zu octets ; fichiers decompresses %s",
              p->valide ? "conforme" : "NON CONFORME", (unsigned long long)a.emp, (unsigned long long)REF_ZIP,
              a.taille, a.ok_decomp ? "identiques" : "DIFFERENTS");
-    passe_info(p, "implementation", "miniz %s, Deflate niveau 6, 1 thread", MZ_VERSION);
+    passe_info(p, "implementation", "miniz 3.0.2, Deflate niveau 6, 1 thread");
 }
 
 static void teardown_zip(const test_def *t, contexte_t *c, void *etat)
