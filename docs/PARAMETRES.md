@@ -144,10 +144,10 @@ Choix du périphérique : GPU séparé, puis intégré, puis virtuel, puis pilot
 | --- | --- |
 | Clip | 150 images 1920 × 1080, 30 images/s, YUV 4:2:0, généré en entiers |
 | Réglages communs | Débit visé 8 Mbit/s, GOP 60, pas de B-frames |
-| Logiciel | libx264 preset medium, libx265 preset medium, libsvtav1 preset 8 en prédiction faible latence ; tous les cœurs |
+| Logiciel | libx264 preset medium, libx265 preset medium, libsvtav1 preset 8 en prédiction faible latence (si la version de SVT-AV1 la refuse avec un débit variable : structure par défaut, notée dans le JSON) ; tous les cœurs |
 | Matériel | h264_vaapi, hevc_vaapi, av1_vaapi ; surfaces NV12 ; envoi des images au GPU compris dans la mesure |
 | Mesure | Temps des appels d'encodage seulement (préparation des images hors mesure) |
-| Validation | Décodage hors mesure : 150 images, PSNR moyen de la luminance ≥ 30 dB valide, ≥ 25 dB dégradé. Les octets dépendent de la version de l'encodeur : pas d'empreinte exacte |
+| Validation | Décodage hors mesure : 150 images et PSNR moyen de la luminance ≥ 20 dB (la vidéo est correcte). La qualité (PSNR moyen et minimal) est un **résultat** à comparer entre encodeurs, pas un critère : un encodeur matériel ancien est souvent plus rapide mais moins bon au même débit. Les octets dépendent de la version de l'encodeur : pas d'empreinte exacte |
 
 Un encodeur absent ou refusé par le matériel donne « non disponible » avec le message de FFmpeg.
 
