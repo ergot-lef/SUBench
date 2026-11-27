@@ -76,6 +76,14 @@ static void attendre_repos(double *attente, int *atteint)
     double t0 = maintenant();
     int calme = 0;
     *atteint = 0;
+    if (sys_charge_cpu(0.2) < 0) {
+        /* Android interdit la lecture de /proc/stat aux applications : pas de mesure de charge */
+        printf("  Charge du CPU illisible (/proc/stat inaccessible, normal sous Android) : pause fixe de 10 s.\n");
+        sleep(10);
+        *attente = maintenant() - t0;
+        *atteint = -1;
+        return;
+    }
     while (maintenant() - t0 < 90) {
         double ch = sys_charge_cpu(1.0);
         calme = (ch >= 0 && ch < 10.0) ? calme + 1 : 0;
@@ -146,6 +154,7 @@ int main(int argc, char **argv)
     famille_t fam[] = {{TESTS_CPU, NULL, "Calcul"},
                        {TESTS_SMT, NULL, "Threads, SMT et familles de coeurs"},
                        {TESTS_MEM, NULL, "Memoire"},
+                       {TESTS_ACCEL, NULL, "Accelerations materielles"},
                        {TESTS_GPU, NULL, "Carte graphique (Vulkan)"},
                        {TESTS_STOCKAGE, NULL, "Stockage"},
                        {TESTS_SSD, NULL, "Endurance du SSD"},
@@ -271,7 +280,7 @@ int main(int argc, char **argv)
     fputs(",\n\"topologie_coeurs\": ", json);
     topologie_json(json);
     fputs(",\n\"conditions\": {", json);
-    fputs("\"repos_atteint\": ", json); fputs(repos ? "true" : "false", json);
+    fputs("\"repos_atteint\": ", json); fputs(repos < 0 ? "null" : repos ? "true" : "false", json);
     fputs(", \"attente_repos_s\": ", json); json_nombre(json, attente);
     fputs(", \"temperature_depart_c\": ", json); json_nombre(json, cap0.temp_c >= 0 ? cap0.temp_c : -1);
     fputs(", \"alimentation\": ", json); json_chaine(json, alim);

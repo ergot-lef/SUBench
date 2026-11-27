@@ -23,5 +23,10 @@
 #define REF_MP3_TAILLE        9600523ULL
 #define REF_PAGES_OCR         0x4d09285b8f9eb3c6ULL
 #define REF_MODELE_FRA        "ced037562e8c80c13122dece28dd477d399af80911a28791a66a63ac1e3445ca"
+#define REF_ACC_AES           0xb0d552bae6b9433fULL
+#define REF_ACC_SHA           0x2f83197bdce7cff4ULL
+#define REF_ACC_CRC           0x000000007e487c8dULL
+#define REF_ACC_VEC           0x00000000d8c60000ULL
+#define REF_ACC_I8            0x0000000021470000ULL
 
 #endif

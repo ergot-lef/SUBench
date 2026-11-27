@@ -4,6 +4,8 @@
 #   make clean
 
 CC ?= cc
+PKG_CONFIG ?= pkg-config
+HOSTCC ?= cc
 ifeq ($(origin CC),default)
   CC := $(shell command -v clang >/dev/null 2>&1 && echo clang || echo gcc)
 endif
@@ -23,27 +25,27 @@ CFLAGS   += $(OPTIONS) -D_GNU_SOURCE -pthread -Wall -Wextra -Ibuild -Isrc
 LDFLAGS  += -pthread -lm
 
 # Module OCR : Tesseract + Leptonica, détectés par pkg-config
-OCR := $(shell pkg-config --exists tesseract lept 2>/dev/null && echo 1)
+OCR := $(shell $(PKG_CONFIG) --exists tesseract lept 2>/dev/null && echo 1)
 ifeq ($(OCR),1)
-  OCR_CFLAGS := -DAVEC_TESSERACT $(shell pkg-config --cflags tesseract lept)
-  OCR_LIBS   := $(shell pkg-config --libs tesseract lept)
-  OCR_ETAT   := module OCR : Tesseract $(shell pkg-config --modversion tesseract)
+  OCR_CFLAGS := -DAVEC_TESSERACT $(shell $(PKG_CONFIG) --cflags tesseract lept)
+  OCR_LIBS   := $(shell $(PKG_CONFIG) --libs tesseract lept)
+  OCR_ETAT   := module OCR : Tesseract $(shell $(PKG_CONFIG) --modversion tesseract)
 else
-  OCR_ETAT   := module OCR : absent (installer tesseract et leptonica pour l'activer)
+  OCR_ETAT   := module OCR : absent (installer tesseract et leptonica pour activer ce module)
 endif
 
 # Module vidéo : bibliothèques FFmpeg, détectées par pkg-config
-VIDEO := $(shell pkg-config --exists libavcodec libavutil 2>/dev/null && echo 1)
+VIDEO := $(shell $(PKG_CONFIG) --exists libavcodec libavutil 2>/dev/null && echo 1)
 ifeq ($(VIDEO),1)
-  VIDEO_CFLAGS := -DAVEC_FFMPEG $(shell pkg-config --cflags libavcodec libavutil)
-  VIDEO_LIBS   := $(shell pkg-config --libs libavcodec libavutil)
-  VIDEO_ETAT   := module video : libavcodec $(shell pkg-config --modversion libavcodec)
+  VIDEO_CFLAGS := -DAVEC_FFMPEG $(shell $(PKG_CONFIG) --cflags libavcodec libavutil)
+  VIDEO_LIBS   := $(shell $(PKG_CONFIG) --libs libavcodec libavutil)
+  VIDEO_ETAT   := module video : libavcodec $(shell $(PKG_CONFIG) --modversion libavcodec)
 else
-  VIDEO_ETAT   := module video : absent (installer les bibliotheques FFmpeg pour l'activer)
+  VIDEO_ETAT   := module video : absent (installer les bibliotheques FFmpeg pour activer ce module)
 endif
 
 SRC := src/main.c src/runner.c src/util.c src/hash.c src/json.c src/sys_linux.c src/report.c src/topologie.c \
-       src/t_mem.c src/t_stockage.c src/t_quotidien.c src/t_endurance.c src/t_smt.c src/t_documents.c src/t_gpu.c
+       src/t_mem.c src/t_stockage.c src/t_quotidien.c src/t_endurance.c src/t_smt.c src/t_documents.c src/t_gpu.c src/t_accel.c
 MINIZ := third_party/miniz/miniz.c third_party/miniz/miniz_tdef.c third_party/miniz/miniz_tinfl.c \
          third_party/miniz/miniz_zip.c
 SHINE := $(wildcard third_party/shine/*.c)
@@ -60,7 +62,7 @@ build:
 	mkdir -p build
 
 build/bin2c: tools/bin2c.c | build
-	$(CC) -O2 -o $@ $<
+	$(HOSTCC) -O2 -o $@ $<
 
 build/viewer_html.h: web/rapport.html build/bin2c
 	build/bin2c $< subench_viewer_html > $@
@@ -70,6 +72,11 @@ build/police_ttf.h: data/DejaVuSerif.ttf build/bin2c
 
 build/calcul_spv.h: shaders/calcul.spv build/bin2c
 	build/bin2c $< subench_calcul_spv > $@
+
+# Accélérations : références sans vectorisation automatique ; les variantes accélérées
+# sont écrites explicitement (intrinsèques) et choisies à l'exécution.
+build/t_accel.o: src/t_accel.c src/subench.h src/references.h | build
+	$(CC) $(CFLAGS) $(SANS_VECTO) -c -o $@ $<
 
 build/t_gpu.o: src/t_gpu.c src/subench.h build/calcul_spv.h | build
 	$(CC) $(CFLAGS) -Ithird_party/vulkan -Wno-missing-field-initializers -c -o $@ $<

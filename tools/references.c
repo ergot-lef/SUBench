@@ -18,6 +18,7 @@ void stockage_reference_sha(char out[65]);
 int references_zip(uint64_t *emp, size_t *taille);
 int references_documents(uint64_t *pdf, size_t *pdf_taille, uint64_t *mp3, size_t *mp3_taille);
 uint64_t references_pages_ocr(void);
+void references_accel(uint64_t out[6]);
 
 int main(void)
 {
@@ -70,6 +71,13 @@ int main(void)
         printf("#define REF_MP3_TAILLE        %zuULL\n", tm);
     }
     printf("#define REF_PAGES_OCR         0x%016llxULL\n", (unsigned long long)references_pages_ocr());
+    uint64_t acc[6];
+    references_accel(acc);
+    printf("#define REF_ACC_AES           0x%016llxULL\n", (unsigned long long)acc[0]);
+    printf("#define REF_ACC_SHA           0x%016llxULL\n", (unsigned long long)acc[1]);
+    printf("#define REF_ACC_CRC           0x%016llxULL\n", (unsigned long long)acc[2]);
+    printf("#define REF_ACC_VEC           0x%016llxULL\n", (unsigned long long)acc[3]);
+    printf("#define REF_ACC_I8            0x%016llxULL\n", (unsigned long long)acc[5]);
     FILE *mf = fopen("data/fra.traineddata", "rb");
     if (mf) {
         sha256_t ms;

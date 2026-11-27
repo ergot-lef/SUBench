@@ -71,10 +71,18 @@ typedef struct {
     const char *preset;       /* logiciel : préréglage fixé */
 } vid_cfg_t;
 
+/* materiel : 0 logiciel, 1 VA-API (Linux), 2 MediaCodec (Android : même test, autre interface) */
 static const vid_cfg_t CFG[] = {
+#ifdef __ANDROID__
+    {"libx264", "H.264", 0, "medium"},  {"h264_mediacodec", "H.264", 2, NULL},
+    {"libx265", "H.265", 0, "medium"},  {"hevc_mediacodec", "H.265", 2, NULL},
+    {"libsvtav1", "AV1", 0, "8"},       {"av1_mediacodec", "AV1", 2, NULL}
+#else
     {"libx264", "H.264", 0, "medium"},  {"h264_vaapi", "H.264", 1, NULL},
     {"libx265", "H.265", 0, "medium"},  {"hevc_vaapi", "H.265", 1, NULL},
-    {"libsvtav1", "AV1", 0, "8"},       {"av1_vaapi", "AV1", 1, NULL}};
+    {"libsvtav1", "AV1", 0, "8"},       {"av1_vaapi", "AV1", 1, NULL}
+#endif
+};
 
 typedef struct { uint8_t *d; size_t n, cap; size_t *bornes; int nb, capb; } flux_t;
 
@@ -156,7 +164,9 @@ static void run_video(const test_def *t, contexte_t *ctx, void *etat, passe_t *p
     c->bit_rate = VID_DEBIT;
     c->gop_size = VID_GOP;
     c->max_b_frames = 0;
-    if (cfg->materiel) {
+    if (cfg->materiel == 2) {
+        c->pix_fmt = AV_PIX_FMT_NV12;      /* MediaCodec reçoit des images en mémoire, comme le logiciel */
+    } else if (cfg->materiel) {
         int e = av_hwdevice_ctx_create(&hwdev, AV_HWDEVICE_TYPE_VAAPI, NULL, NULL, 0);
         if (e < 0) {
             erreur_av(err, sizeof err, e);
@@ -224,7 +234,7 @@ static void run_video(const test_def *t, contexte_t *ctx, void *etat, passe_t *p
     img->height = VID_H;
     img->format = cfg->materiel ? AV_PIX_FMT_NV12 : AV_PIX_FMT_YUV420P;
     av_frame_get_buffer(img, 64);
-    if (cfg->materiel) hw = av_frame_alloc();
+    if (cfg->materiel == 1) hw = av_frame_alloc();
 
     double cumul = 0;
     int erreur = 0;
@@ -249,7 +259,7 @@ static void run_video(const test_def *t, contexte_t *ctx, void *etat, passe_t *p
         img->pts = n;
         double t0 = maintenant();
         AVFrame *a_envoyer = img;
-        if (cfg->materiel) {                       /* envoi vers le GPU : fait partie du travail */
+        if (cfg->materiel == 1) {                  /* envoi vers le GPU : fait partie du travail */
             av_frame_unref(hw);
             if (av_hwframe_get_buffer(c->hw_frames_ctx, hw, 0) < 0 || av_hwframe_transfer_data(hw, img, 0) < 0) {
                 erreur = AVERROR(EIO);
@@ -272,7 +282,7 @@ static void run_video(const test_def *t, contexte_t *ctx, void *etat, passe_t *p
     cumul += maintenant() - t0;
 
     /* réglages réellement appliqués */
-    passe_info(p, "encodeur", "%s (%s), %s", cfg->encodeur, cfg->materiel ? "materiel VA-API" : "logiciel",
+    passe_info(p, "encodeur", "%s (%s), %s", cfg->encodeur, cfg->materiel == 1 ? "materiel VA-API" : cfg->materiel == 2 ? "materiel MediaCodec (Android)" : "logiciel",
                LIBAVCODEC_IDENT);
     passe_info(p, "reglages", "%dx%d, %d images/s, debit vise %d kbit/s, GOP %d, B-frames %d%s%s", c->width,
                c->height, VID_IPS, (int)(c->bit_rate / 1000), c->gop_size, c->max_b_frames,
@@ -360,7 +370,7 @@ static void run_video(const test_def *t, contexte_t *c, void *etat, passe_t *p) 
 
 #define CH_VID "Clip genere de 150 images 1920 x 1080 (5 s a 30 images/s, YUV 4:2:0) : degrades et rectangles " \
                "en mouvement, motif fin, grain. Reglages identiques pour tous les encodeurs : debit vise " \
-               "8 Mbit/s, GOP 60, pas de B-frames. Logiciel : tous les coeurs, preset fixe. Materiel : VA-API, " \
+               "8 Mbit/s, GOP 60, pas de B-frames. Logiciel : tous les coeurs, preset fixe. Materiel : VA-API (MediaCodec sous Android), " \
                "envoi des images au GPU compris dans la mesure. Preparation des images et controle de qualite " \
                "(decodage, PSNR) hors mesure."
 #define V(id, nom, arg, th, mes, infl)                                                                            \
@@ -368,17 +378,23 @@ static void run_video(const test_def *t, contexte_t *c, void *etat, passe_t *p) 
      "Controle : 150 images decodees et PSNR moyen >= 20 dB ; la qualite (PSNR) est un resultat mesure", \
      infl, PROFIL_COMPLET, 3, th, arg, setup_video, run_video, NULL}
 
+#ifdef __ANDROID__
+#define API_MAT "MediaCodec"
+#else
+#define API_MAT "VA-API"
+#endif
+
 const test_def TESTS_VIDEO[] = {
     V("video.h264.logiciel", "Encodage H.264 logiciel (x264)", 0, 0, "Temps, images/s, taille, PSNR",
       "Nombre de coeurs, instructions vectorielles, version de x264"),
-    V("video.h264.materiel", "Encodage H.264 materiel (VA-API)", 1, 1, "Temps, images/s, taille, PSNR",
+    V("video.h264.materiel", "Encodage H.264 materiel (" API_MAT ")", 1, 1, "Temps, images/s, taille, PSNR",
       "Encodeur materiel du GPU (QuickSync, VCN/VCE...), pilote VA-API"),
     V("video.h265.logiciel", "Encodage H.265 logiciel (x265)", 2, 0, "Temps, images/s, taille, PSNR",
       "Nombre de coeurs, instructions vectorielles, version de x265"),
-    V("video.h265.materiel", "Encodage H.265 materiel (VA-API)", 3, 1, "Temps, images/s, taille, PSNR",
+    V("video.h265.materiel", "Encodage H.265 materiel (" API_MAT ")", 3, 1, "Temps, images/s, taille, PSNR",
       "Encodeur materiel du GPU (absent des puces anciennes), pilote VA-API"),
     V("video.av1.logiciel", "Encodage AV1 logiciel (SVT-AV1)", 4, 0, "Temps, images/s, taille, PSNR",
       "Nombre de coeurs, instructions vectorielles, version de SVT-AV1"),
-    V("video.av1.materiel", "Encodage AV1 materiel (VA-API)", 5, 1, "Temps, images/s, taille, PSNR",
+    V("video.av1.materiel", "Encodage AV1 materiel (" API_MAT ")", 5, 1, "Temps, images/s, taille, PSNR",
       "Encodeur materiel AV1 (puces recentes uniquement), pilote VA-API"),
     {0}};

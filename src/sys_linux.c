@@ -15,6 +15,7 @@
 #include <sys/statvfs.h>
 #include <sys/sysmacros.h>
 #include <sys/utsname.h>
+#include <math.h>
 #include <unistd.h>
 
 /* ------------------------------------------------------------ lecture de fichiers */
@@ -145,6 +146,47 @@ const int *cpus_test(const test_def *t, const contexte_t *c)
     return t->threads == 1 ? &c->cpu_un : c->cpus;
 }
 
+static void cpuinfo_champ(const char *cle, char *out, size_t n);
+
+/* ------------------------------------------------------------ Android (getprop) */
+/* Propriété système Android ; chaîne vide ailleurs ou si absente. */
+static void propriete(const char *nom, char *out, size_t n)
+{
+    out[0] = 0;
+    if (access("/system/bin/getprop", X_OK) != 0) return;
+    char cmd[160];
+    snprintf(cmd, sizeof cmd, "/system/bin/getprop %s 2>/dev/null", nom);
+    FILE *p = popen(cmd, "r");
+    if (!p) return;
+    if (fgets(out, (int)n, p)) {
+        size_t k = strlen(out);
+        while (k && (out[k - 1] == '\n' || out[k - 1] == '\r' || out[k - 1] == ' ')) out[--k] = 0;
+    }
+    pclose(p);
+}
+
+/* Modèle du processeur : « model name » (x86), sinon la puce annoncée par Android,
+ * sinon « Hardware », sinon le numéro de cœur ARM. */
+static void modele_cpu(char *m, size_t n)
+{
+    cpuinfo_champ("model name", m, n);
+    if (m[0]) return;
+    char fab[64], soc[96];
+    propriete("ro.soc.manufacturer", fab, sizeof fab);
+    propriete("ro.soc.model", soc, sizeof soc);
+    if (!soc[0]) propriete("ro.board.platform", soc, sizeof soc);
+    if (soc[0]) {
+        snprintf(m, n, "%s%s%s", fab, fab[0] ? " " : "", soc);
+        return;
+    }
+    cpuinfo_champ("Hardware", m, n);
+    if (m[0]) return;
+    char part[32], impl[32];
+    cpuinfo_champ("CPU part", part, sizeof part);
+    cpuinfo_champ("CPU implementer", impl, sizeof impl);
+    if (part[0]) snprintf(m, n, "ARM (constructeur %s, coeur %s)", impl[0] ? impl : "?", part);
+}
+
 /* ------------------------------------------------------------ charge CPU */
 static int lire_stat(unsigned long long *occupe, unsigned long long *total)
 {
@@ -205,9 +247,75 @@ static void chercher_temp(void)
 static const char *RAPL = "/sys/class/powercap/intel-rapl:0/energy_uj";
 static const char *RAPL_MAX = "/sys/class/powercap/intel-rapl:0/max_energy_range_uj";
 
+/* Batterie : puissance = tension x courant, intégrée par l'échantillonneur (toutes les 0,5 s).
+ * Mesure l'appareil entier (écran compris), et seulement quand il fonctionne sur batterie. */
+static char bat_dir[300];
+static int bat_cherchee = 0;
+static pthread_mutex_t bat_mutex = PTHREAD_MUTEX_INITIALIZER;
+static double bat_cumul_j = 0, bat_t = -1, bat_p = -1;
+
+static void chercher_batterie(void)
+{
+    bat_cherchee = 1;
+    DIR *d = opendir("/sys/class/power_supply");
+    if (!d) return;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] == '.') continue;
+        char type[32];
+        if (lire_fichierf(type, sizeof type, "/sys/class/power_supply/%s/type", e->d_name) != 0) continue;
+        if (strcmp(type, "Battery") != 0) continue;
+        if (lire_entierf("/sys/class/power_supply/%s/voltage_now", e->d_name) > 0 &&
+            lire_entierf("/sys/class/power_supply/%s/current_now", e->d_name) != -1) {
+            snprintf(bat_dir, sizeof bat_dir, "/sys/class/power_supply/%s", e->d_name);
+            break;
+        }
+    }
+    closedir(d);
+}
+
+static double puissance_batterie(void)
+{
+    char st[32];
+    if (lire_fichierf(st, sizeof st, "%s/status", bat_dir) != 0 || strcmp(st, "Discharging") != 0) return -1;
+    long long uv = lire_entierf("%s/voltage_now", bat_dir);
+    char brut[32];
+    if (uv <= 0 || lire_fichierf(brut, sizeof brut, "%s/current_now", bat_dir) != 0) return -1;
+    double ua = fabs(atof(brut));    /* le signe dépend du constructeur */
+    return (double)uv * 1e-6 * ua * 1e-6;
+}
+
+static double energie_batterie(void)
+{
+    if (!bat_cherchee) chercher_batterie();
+    if (!bat_dir[0]) return -1;
+    double p = puissance_batterie();
+    pthread_mutex_lock(&bat_mutex);
+    double t = maintenant();
+    if (p < 0) {
+        bat_t = -1;
+        pthread_mutex_unlock(&bat_mutex);
+        return -1;
+    }
+    if (bat_t >= 0) bat_cumul_j += 0.5 * (p + bat_p) * (t - bat_t);
+    bat_t = t;
+    bat_p = p;
+    double r = bat_cumul_j;
+    pthread_mutex_unlock(&bat_mutex);
+    return r;
+}
+
 const char *sys_statut_energie(void)
 {
-    if (access(RAPL, F_OK) != 0) return "non disponible sur ce materiel (pas de RAPL powercap)";
+    if (access(RAPL, F_OK) != 0) {
+        if (!bat_cherchee) chercher_batterie();
+        if (bat_dir[0]) {
+            if (puissance_batterie() >= 0)
+                return "mesure (batterie : tension x courant, appareil entier ecran compris, echantillonne toutes les 0,5 s)";
+            return "non disponible : appareil branche sur secteur (mesure possible seulement sur batterie)";
+        }
+        return "non disponible sur ce materiel (pas de RAPL powercap)";
+    }
     if (access(RAPL, R_OK) != 0) return "non accessible : permission powercap (lecture reservee a root)";
     return "mesure (RAPL powercap, paquet CPU)";
 }
@@ -232,6 +340,7 @@ void sys_capteurs(capteurs_t *c)
     c->energie_j = -1;
     long long e = lire_entierf("%s", RAPL);
     if (e >= 0) c->energie_j = (double)e / 1e6;
+    else c->energie_j = energie_batterie();
 }
 
 double energie_ecart(double avant, double apres);
@@ -460,6 +569,14 @@ void sys_identite_json(FILE *f, const char *dossier)
             }
         fclose(osr);
     }
+    char ver[32];
+    propriete("ro.build.version.release", ver, sizeof ver);
+    if (ver[0]) {
+        char sdk[16];
+        propriete("ro.build.version.sdk", sdk, sizeof sdk);
+        snprintf(os, sizeof os, "Android %s (API %s)%s", ver, sdk[0] ? sdk : "?",
+                 getenv("TERMUX_VERSION") || access("/data/data/com.termux", F_OK) == 0 ? ", Termux" : "");
+    }
     jkv(f, "os", os, 1);
     jkv(f, "noyau", u.release, 1);
     jkv(f, "architecture", u.machine, 1);
@@ -468,15 +585,20 @@ void sys_identite_json(FILE *f, const char *dossier)
     lire_fichier("/sys/class/dmi/id/sys_vendor", fab, sizeof fab);
     lire_fichier("/sys/class/dmi/id/product_name", prod, sizeof prod);
     lire_fichier("/sys/class/dmi/id/board_name", carte, sizeof carte);
+    if (!fab[0]) propriete("ro.product.manufacturer", fab, sizeof fab);
+    if (!prod[0]) {
+        char marque[64], modele_tel[64];
+        propriete("ro.product.model", modele_tel, sizeof modele_tel);
+        propriete("ro.product.device", marque, sizeof marque);
+        if (modele_tel[0]) snprintf(prod, sizeof prod, "%.60s%s%.60s%s", modele_tel, marque[0] ? " (" : "", marque, marque[0] ? ")" : "");
+    }
     jkv(f, "fabricant", fab, 1);
     jkv(f, "produit", prod, 1);
     jkv(f, "carte_mere", carte, 1);
 
     /* CPU */
     char modele[256];
-    cpuinfo_champ("model name", modele, sizeof modele);
-    if (!modele[0]) cpuinfo_champ("Hardware", modele, sizeof modele);
-    if (!modele[0]) cpuinfo_champ("CPU part", modele, sizeof modele);
+    modele_cpu(modele, sizeof modele);
     int cpus[1024];
     int n = sys_cpus_utilisables(cpus, 1024);
     fputs("\"cpu\": {\n", f);
@@ -714,8 +836,7 @@ void sys_identite_json(FILE *f, const char *dossier)
 void sys_ecrire_resume(FILE *f)
 {
     char modele[256];
-    cpuinfo_champ("model name", modele, sizeof modele);
-    if (!modele[0]) cpuinfo_champ("Hardware", modele, sizeof modele);
+    modele_cpu(modele, sizeof modele);
     struct utsname u;
     uname(&u);
     int cpus[1024];

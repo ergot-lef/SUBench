@@ -19,13 +19,14 @@
 #define PAPIER    238
 #define ENCRE     28
 
+#ifdef AVEC_TESSERACT
+
 static const char *TYPES[OCR_PAGES] = {"texte", "texte", "mixte", "mixte", "photo", "photo"};
 /* Inclinaisons appliquées (degrés, effet scanner) : 0,6 ; -0,8 ; 0,4 ; -0,5 ; 0,7 ; -0,3 */
 /* cos et sin de ces angles, arrondis au plus près : pas de dépendance à la bibliothèque mathématique */
 static const double COS_A[OCR_PAGES] = {0.9999451693655121, 0.9999025240093042, 0.9999756307053947, 0.9999619230641713, 0.999925369660452, 0.9999862922474267};
 static const double SIN_A[OCR_PAGES] = {0.010471784116245792, -0.013962180339145272, 0.0069812602979615525, -0.008726535498373935, 0.012217000835247169, -0.00523596383141958};
 
-#ifdef AVEC_TESSERACT
 
 #define STB_TRUETYPE_IMPLEMENTATION
 #define STBTT_STATIC

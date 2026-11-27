@@ -61,6 +61,7 @@ Graine globale : `SUBENCH_GRAINE = 0x5355424E43480001`. Chaque usage la combine 
 | --- | --- |
 | Compilateur | Clang de préférence, sinon GCC (noté dans le JSON) |
 | Options | `-O2 -std=c11 -ffp-contract=off`, cible de base de l'architecture (pas de `-march=native`) |
+| Accélérations (`t_accel.c`) | Même interdiction pour les références C ; les versions accélérées sont écrites à la main (intrinsèques) et compilées avec un attribut `target` par fonction, puis choisies à l'exécution selon ce que le processeur annonce (CPUID sur x86, `getauxval(AT_HWCAP)` sur ARM64). Le binaire de base tourne donc partout |
 | Calcul pur (`t_cpu.c`) | Vectorisation automatique interdite : `-fno-vectorize -fno-slp-vectorize` (Clang) ou `-fno-tree-vectorize` (GCC) |
 | Compression | miniz 3.0.2 (MIT), intégrée au programme |
 | JPEG et rendu de police | stb_image_write et stb_truetype (domaine public), intégrés |
@@ -145,11 +146,26 @@ Choix du périphérique : GPU séparé, puis intégré, puis virtuel, puis pilot
 | Clip | 150 images 1920 × 1080, 30 images/s, YUV 4:2:0, généré en entiers |
 | Réglages communs | Débit visé 8 Mbit/s, GOP 60, pas de B-frames |
 | Logiciel | libx264 preset medium, libx265 preset medium, libsvtav1 preset 8 en prédiction faible latence (si la version de SVT-AV1 la refuse avec un débit variable : structure par défaut, notée dans le JSON) ; tous les cœurs |
-| Matériel | h264_vaapi, hevc_vaapi, av1_vaapi ; surfaces NV12 ; envoi des images au GPU compris dans la mesure |
+| Matériel | Linux : h264_vaapi, hevc_vaapi, av1_vaapi ; surfaces NV12 ; envoi des images au GPU compris dans la mesure. Android : h264_mediacodec, hevc_mediacodec, av1_mediacodec (mêmes identifiants de test), images NV12 en mémoire |
 | Mesure | Temps des appels d'encodage seulement (préparation des images hors mesure) |
 | Validation | Décodage hors mesure : 150 images et PSNR moyen de la luminance ≥ 20 dB (la vidéo est correcte). La qualité (PSNR moyen et minimal) est un **résultat** à comparer entre encodeurs, pas un critère : un encodeur matériel ancien est souvent plus rapide mais moins bon au même débit. Les octets dépendent de la version de l'encodeur : pas d'empreinte exacte |
 
 Un encodeur absent ou refusé par le matériel donne « non disponible » avec le message de FFmpeg.
+
+### Accélérations matérielles (profil Standard)
+
+Chaque test exécute d'abord l'implémentation de **référence** (C simple, sans vectorisation), puis chaque **version accélérée** que le processeur sait faire. Toutes doivent donner le résultat de la référence ; une variante absente est notée « non disponible sur ce processeur ». Résultats : temps de la référence, temps de chaque variante, **gain** = référence / meilleure variante, et nom de l'instruction retenue. 1 cœur.
+
+| Test | Charge canonique | Variantes | Validation | Résultat attendu |
+| --- | --- | --- | --- | --- |
+| `acc.aes` | AES-128 ECB, clé de l'annexe A.1 de FIPS-197, sur 256 Mio pseudo-aléatoires (graine `SUBENCH_GRAINE ^ 0xACC`) | AES-NI (8 blocs en vol) ; ARMv8 AES (4 blocs) | Exacte : xxHash64 du texte chiffré ; la référence est d'abord contrôlée sur le vecteur FIPS-197 annexe C.1 | `0xb0d552bae6b9433f` |
+| `acc.sha256` | SHA-256 des mêmes 256 Mio | SHA-NI ; ARMv8 SHA2 | Exacte : xxHash64 de l'empreinte | `0x2f83197bdce7cff4` |
+| `acc.crc32c` | CRC32C (Castagnoli) des mêmes 256 Mio | SSE4.2 `crc32` ; ARMv8 `crc32cx` | Exacte | `0x7e487c8d` |
+| `acc.vec_entier` | Σ (a[i] × b[i] + r), 2 × 16 384 entiers 32 bits, 131 072 répétitions, débordement modulo 2³² | AVX2 ; NEON | Exacte | `0xd8c60000` |
+| `acc.vec_virgule` | y[i] = y[i] × 0,5 + x[i], 8 192 floats, 327 680 répétitions ; somme finale | AVX2 ; AVX2 + FMA ; NEON (FMA) | Tolérance relative 10⁻⁵ (le FMA arrondit une fois au lieu de deux) | — |
+| `acc.ia_int8` | Σ a[i] × b[i], a ∈ [0, 127] non signé, b signé, 65 536 octets, 49 152 répétitions, accumulation 32 bits modulo 2³² | AVX2 (`vpmaddubsw`) ; AVX-VNNI et AVX-512 VNNI (`vpdpbusd`) ; NEON (`smull`) ; dotprod (`sdot`) | Exacte | `0x21470000` |
+
+Les valeurs attendues sont identiques sur x86-64 et ARM64 (vérifié par compilation croisée et émulation `qemu-aarch64 -cpu max` et `-cpu cortex-a53`).
 
 ### Endurance du SSD (profil séparé)
 
@@ -178,6 +194,7 @@ Perte de performance : moyenne des 10 premières secondes contre les 10 dernièr
 - **OCR :** pas de détection d'orientation (les pages sont droites, seulement inclinées), contrairement à `--rotate-pages` d'OCRmyPDF dans Numeriser. Les pages sont générées plutôt que fournies dans un pack, ce qui garantit des pages identiques et un texte de référence exact.
 - **Transferts GPU :** 256 Mio au lieu de 1 Gio, pour tenir dans les cartes de 1 Go comme la Radeon HD 7850.
 - **Vidéo sur la Vita :** non prévue (pas de VA-API).
+- **Android (Termux) :** la charge du CPU n'est pas lisible (`/proc/stat` interdit aux applications) : pas d'attente du repos mais une pause fixe de 10 s, et `conditions.repos_atteint` vaut `null`. L'énergie vient de la batterie (tension × courant toutes les 0,5 s), seulement débranché, et elle compte l'appareil entier, écran compris. L'encodage matériel passe par MediaCodec. Si le système de fichiers accepte l'accès direct puis le refuse (EINVAL), les tests de stockage continuent à travers le cache et le signalent.
 - **`sto.checksum_disque`** est lancé avec les tests du quotidien, après `hash.sha256`, pour pouvoir dire si le goulot est le disque ou le CPU.
 
 ## 7. Format JSON (`subench-1`)

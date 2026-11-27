@@ -12,7 +12,7 @@ SUBench mesure ce qu'une machine fait vraiment, **en secondes, en Go/s et en jou
 - **3 passes** par test, médiane mise en avant, alerte claire si les passes diffèrent de plus de 5 %.
 - **Léger** : un exécutable de quelques centaines de Ko, sans installation, écrit en C.
 
-## État : phases 1, 2 et 4 (Linux)
+## État : phases 1 à 4 (Linux, Android)
 
 | Famille | Tests |
 | --- | --- |
@@ -21,11 +21,12 @@ SUBench mesure ce qu'une machine fait vraiment, **en secondes, en Go/s et en jou
 | Mémoire | escalier des caches L1/L2/L3/RAM, structure de 80 Mio, débit RAM en lecture, écriture et copie |
 | Stockage | écriture et lecture séquentielles (accès direct vérifié), petits fichiers, cache rapide du SSD |
 | Quotidien | SHA-256, CRC32 et xxHash64 en mémoire, compression ZIP, checksum d'un fichier depuis le disque, export PDF de 50 pages, encodage MP3, OCR de 6 pages numérisées à 600 DPI (comme l'outil Numeriser) |
+| Accélérations | AES, SHA-256, CRC32C, calcul vectoriel entier et à virgule, calcul IA int8 : référence C puis instructions du processeur (AES-NI, SHA-NI, AVX2, FMA, VNNI ; ARMv8 AES/SHA2/CRC, NEON, dotprod), avec le gain |
 | GPU | calcul Vulkan, transferts CPU ↔ GPU (débit PCIe pour une carte séparée), endurance |
-| Vidéo | H.264, H.265 et AV1 en logiciel (x264, x265, SVT-AV1) et en matériel (VA-API), avec PSNR |
+| Vidéo | H.264, H.265 et AV1 en logiciel (x264, x265, SVT-AV1) et en matériel (VA-API, MediaCodec sous Android), avec PSNR |
 | Endurance | CPU et GPU à pleine charge, courbe seconde par seconde (throttle) ; SSD dans un profil séparé |
 
-Les tests de calcul et de mémoire tournent sur **1 cœur** et sur **tous les cœurs**. Prévu ensuite (phase 3) : Android (Termux), accélérations matérielles (AES, SHA, vectoriel, IA) ; puis la PS Vita.
+Les tests de calcul et de mémoire tournent sur **1 cœur** et sur **tous les cœurs**. Prévu ensuite : la PS Vita (phase 5), puis Windows.
 
 ## Compiler et lancer
 
@@ -40,12 +41,28 @@ Il faut un compilateur C (`clang` ou `gcc`) et `make`. Pour le module OCR, insta
 
 Le GPU passe par Vulkan, chargé au lancement : pas d'en-tête à installer, il suffit d'un pilote Vulkan (Mesa, NVIDIA…). La vidéo utilise les bibliothèques FFmpeg (paquet `ffmpeg` sur Arch/CachyOS, `libavcodec-dev` sur Debian/Ubuntu) ; l'encodage matériel passe par VA-API.
 
+### Sur Android (Termux)
+
+Installer [Termux](https://f-droid.org/packages/com.termux/) depuis F-Droid (la version du Play Store n'est plus à jour), puis :
+
+```
+pkg update
+pkg install clang make git pkg-config
+pkg install tesseract ffmpeg       # facultatif : OCR et vidéo
+git clone https://github.com/ergot-lef/SUBench.git
+cd SUBench
+make
+./subench
+```
+
+Laisser le téléphone sur la table, écran allumé, pendant le test (`termux-wake-lock` évite la mise en veille). Pour mesurer l'énergie, le débrancher : la mesure vient de la batterie. Particularités : pas d'attente du repos (Android cache la charge du CPU), encodage matériel par MediaCodec, GPU par le Vulkan du téléphone.
+
 Sans option, un menu propose les profils :
 
 | Profil | Durée indicative (i7-4770K) | Contenu |
 | --- | --- | --- |
 | Express | environ 5 à 10 min | calcul 1 cœur et tous cœurs, escalier des caches, débit RAM, stockage séquentiel, empreintes, ZIP, endurance 60 s |
-| Standard | 30 à 45 min | tout : threads et SMT, GPU, PDF, MP3, OCR, endurance 300 s, cache SSD (20 Gio écrits) |
+| Standard | 30 à 45 min | tout : threads et SMT, accélérations, GPU, PDF, MP3, OCR, endurance 300 s, cache SSD (20 Gio écrits) |
 | Complet | environ 1 h 30 | Standard + vidéo, chaque cœur un par un, endurance CPU 10 min et GPU 5 min |
 | Endurance SSD | 10 min | profil séparé : prétest, estimation du volume écrit (souvent plusieurs centaines de Go), confirmation, puis écriture et lecture en boucle avec la température du SSD |
 

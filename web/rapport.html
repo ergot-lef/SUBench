@@ -125,8 +125,24 @@ select { font: inherit; padding: 4px 6px; border-radius: 6px; border: 1px solid 
     return `<span class="ratio ${cls}">${txt}</span>`;
   }
 
+  /* Carte des accélérations : l'instruction utilisée, le gain sur la référence, les deux temps */
+  function celluleAccel(t) {
+    const g = (t.metriques || []).find((m) => m.nom === "gain");
+    const ref = (t.metriques || []).find((m) => m.nom === "temps_reference");
+    const acc = (t.infos && t.infos.acceleration) || "";
+    const variantes = (t.metriques || []).filter((m) => /^temps_v/.test(m.nom));
+    const meilleur = variantes.reduce((a, m) => (!a || m.mediane < a.mediane ? m : a), null);
+    let h = g ? `<b>${esc(acc)}</b> ×${nf(g.mediane, 1)}` : `<span class="petit">aucune accélération</span>`;
+    h += ` <span class="badge b-${t.statut}">${statutLib[t.statut] || t.statut}</span>`;
+    if (ref) h += `<br><span class="petit">référence ${nf(ref.mediane)} s${meilleur ? " → " + nf(meilleur.mediane) + " s" : ""}</span>`;
+    const absentes = Object.keys(t.infos || {}).filter((k) => /^variante_/.test(k)).map((k) => t.infos[k].replace(/ : non disponible.*/, ""));
+    if (absentes.length) h += `<br><span class="petit">absent : ${esc(absentes.join(", "))}</span>`;
+    return `<td class="v">${h}</td>`;
+  }
+
   function celluleTest(t, i) {
     if (!t) return `<td class="v petit">non lancé</td>`;
+    if (t.famille === "Accelerations" && t.statut !== "echec" && t.statut !== "non_disponible") return celluleAccel(t);
     const m = principale(t);
     const st = t.statut;
     let h = "";
@@ -251,7 +267,7 @@ select { font: inherit; padding: 4px 6px; border-radius: 6px; border: 1px solid 
     h += ligneM("Stockage testé", (r) => { const s = r.machine.stockage; return `${esc(s.modele || s.disque || "—")} — ${esc(s.systeme_fichiers)}${s.lien_pcie_actuel ? " — lien " + esc(s.lien_pcie_actuel) + (s.lien_pcie_max ? " (max " + esc(s.lien_pcie_max) + ")" : "") : ""}`; });
     h += ligneM("GPU", (r) => { const t = r.tests.find((x) => x.id === "gpu.calcul" && x.infos && x.infos.gpu);
       return (t ? `${esc(t.infos.gpu)}<br>` : "") + ((r.machine.gpu || []).map((g) => `${esc(g.vendeur)}:${esc(g.peripherique)} (${esc(g.pilote)})${g.lien_pcie_actuel ? " — lien " + esc(g.lien_pcie_actuel) + (g.lien_pcie_max ? " (max " + esc(g.lien_pcie_max) + ")" : "") : ""}`).join("<br>") || "—"); });
-    h += ligneM("Conditions", (r) => `${r.conditions.repos_atteint ? "repos atteint" : "<b style='color:var(--mal)'>repos non atteint</b>"}, ${esc(r.conditions.alimentation)}, départ ${r.conditions.temperature_depart_c > 0 ? nf(r.conditions.temperature_depart_c, 0) + " °C" : "temp. inconnue"}`);
+    h += ligneM("Conditions", (r) => `${r.conditions.repos_atteint === null ? "repos non mesurable (charge CPU illisible)" : r.conditions.repos_atteint ? "repos atteint" : "<b style='color:var(--mal)'>repos non atteint</b>"}, ${esc(r.conditions.alimentation)}, départ ${r.conditions.temperature_depart_c > 0 ? nf(r.conditions.temperature_depart_c, 0) + " °C" : "temp. inconnue"}`);
     h += ligneM("Énergie", (r) => esc(r.conditions.energie));
     h += ligneM("Compilation", (r) => `${esc(r.compilation.compilateur)}<br>${esc(r.compilation.options)}`);
     h += ligneM("Durée totale", (r) => `${nf(r.duree_totale_s / 60, 1)} min`);
@@ -264,7 +280,8 @@ select { font: inherit; padding: 4px 6px; border-radius: 6px; border: 1px solid 
       if (!f.ids.includes(t.id)) f.ids.push(t.id);
     }));
     familles.forEach((f) => {
-      h += `<h2>${esc(f.nom)}</h2><div class="carte"><table><tr><th>Test (cliquer pour la fiche complète)</th>${cols}</tr>`;
+      const titre = f.nom === "Accelerations" ? "Accélérations matérielles — instruction utilisée et gain sur la référence C" : f.nom;
+      h += `<h2>${esc(titre)}</h2><div class="carte"><table><tr><th>Test (cliquer pour la fiche complète)</th>${cols}</tr>`;
       f.ids.forEach((id) => {
         const tests = runs.map((r) => r.tests.find((x) => x.id === id));
         const t0 = tests.find(Boolean), m0 = principale(t0);

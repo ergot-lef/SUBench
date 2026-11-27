@@ -14,7 +14,7 @@ SUBench measures what a machine actually does, **in seconds, GB/s and joules**, 
 
 The program interface and reports are in French; test IDs are stable identifiers.
 
-## Status: phases 1, 2 and 4 (Linux)
+## Status: phases 1 to 4 (Linux, Android)
 
 | Family | Tests |
 | --- | --- |
@@ -23,11 +23,12 @@ The program interface and reports are in French; test IDs are stable identifiers
 | Memory | L1/L2/L3/RAM cache staircase, 80 MiB working set, RAM read, write and copy bandwidth |
 | Storage | sequential write and read (direct I/O verified), small files, SSD fast cache |
 | Everyday | SHA-256, CRC32 and xxHash64 in memory, ZIP compression, file checksum from disk, 50-page PDF export, MP3 encoding, OCR of 6 scanned pages at 600 DPI |
+| Acceleration | AES, SHA-256, CRC32C, integer and floating-point vector code, int8 AI dot product: C reference then CPU instructions (AES-NI, SHA-NI, AVX2, FMA, VNNI; ARMv8 AES/SHA2/CRC, NEON, dotprod), with the speed-up |
 | GPU | Vulkan compute, CPU ↔ GPU transfers (PCIe bandwidth on a discrete card), endurance |
-| Video | H.264, H.265 and AV1 in software (x264, x265, SVT-AV1) and hardware (VA-API), with PSNR |
+| Video | H.264, H.265 and AV1 in software (x264, x265, SVT-AV1) and hardware (VA-API, MediaCodec on Android), with PSNR |
 | Endurance | full CPU and GPU load, second-by-second curves (throttling); SSD in a separate profile |
 
-Compute and memory tests run on **1 core** and on **all cores**. Planned next (phase 3): Android (Termux), hardware acceleration (AES, SHA, vector, AI); then the PS Vita.
+Compute and memory tests run on **1 core** and on **all cores**. Planned next: the PS Vita (phase 5), then Windows.
 
 ## Build and run
 
@@ -42,12 +43,28 @@ You need a C compiler (`clang` or `gcc`) and `make`. For the OCR module, also in
 
 The GPU goes through Vulkan, loaded at run time: no headers to install, a Vulkan driver is enough (Mesa, NVIDIA…). Video uses the FFmpeg libraries (`ffmpeg` package on Arch/CachyOS, `libavcodec-dev` on Debian/Ubuntu); hardware encoding goes through VA-API.
 
+### On Android (Termux)
+
+Install [Termux](https://f-droid.org/packages/com.termux/) from F-Droid (the Play Store build is outdated), then:
+
+```
+pkg update
+pkg install clang make git pkg-config
+pkg install tesseract ffmpeg       # optional: OCR and video
+git clone https://github.com/ergot-lef/SUBench.git
+cd SUBench
+make
+./subench
+```
+
+Leave the phone on a table with the screen on during the run (`termux-wake-lock` prevents sleep). Unplug it to measure energy: the reading comes from the battery. Differences: no idle wait (Android hides CPU load), hardware encoding through MediaCodec, GPU through the phone's Vulkan driver.
+
 Without options, a menu offers the profiles:
 
 | Profile | Indicative duration (i7-4770K) | Content |
 | --- | --- | --- |
 | Express | about 5 to 10 min | compute on 1 and all cores, cache staircase, RAM bandwidth, sequential storage, hashes, ZIP, 60 s endurance |
-| Standard | 30 to 45 min | everything: threads and SMT, GPU, PDF, MP3, OCR, 300 s endurance, SSD cache test (20 GiB written) |
+| Standard | 30 to 45 min | everything: threads and SMT, hardware acceleration, GPU, PDF, MP3, OCR, 300 s endurance, SSD cache test (20 GiB written) |
 | Complet | about 1 h 30 | Standard + video, each core one by one, 10 min CPU and 5 min GPU endurance |
 | Endurance SSD | 10 min | separate profile: pre-test, estimated written volume (often several hundred GB), confirmation, then write/read loop with SSD temperature |
 

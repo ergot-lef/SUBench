@@ -3,6 +3,7 @@
 #include "subench.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdlib.h>
@@ -41,6 +42,20 @@ void *alloc_alignee(size_t taille, size_t alignement)
 
 void libere_alignee(void *p) { free(p); }
 
+/* Certains systèmes de fichiers acceptent O_DIRECT à l'ouverture puis refusent les
+ * lectures/écritures (EINVAL : f2fs chiffré d'Android, FUSE...). On retire alors
+ * O_DIRECT du descripteur et on continue à travers le cache ; le test le signale. */
+int sb_repli_direct = 0;
+
+int retirer_direct(int fd)
+{
+    int fl = fcntl(fd, F_GETFL);
+    if (fl < 0 || !(fl & O_DIRECT)) return -1;
+    if (fcntl(fd, F_SETFL, fl & ~O_DIRECT) != 0) return -1;
+    sb_repli_direct = 1;
+    return 0;
+}
+
 int ecrire_tout(int fd, const void *buf, size_t n)
 {
     const char *c = buf;
@@ -48,6 +63,7 @@ int ecrire_tout(int fd, const void *buf, size_t n)
         ssize_t w = write(fd, c, n);
         if (w < 0) {
             if (errno == EINTR) continue;
+            if (errno == EINVAL && retirer_direct(fd) == 0) continue;
             return -1;
         }
         c += w;
@@ -63,6 +79,7 @@ int lire_tout(int fd, void *buf, size_t n)
         ssize_t r = read(fd, c, n);
         if (r < 0) {
             if (errno == EINTR) continue;
+            if (errno == EINVAL && retirer_direct(fd) == 0) continue;
             return -1;
         }
         if (r == 0) return -1;

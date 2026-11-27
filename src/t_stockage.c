@@ -68,6 +68,28 @@ static int bloc_conforme(const uint8_t *lu, uint64_t b)
     return tampon == b && memcmp(lu + 8, pool + (b % POOL_BLOCS) * BLOC + 8, BLOC - 8) == 0;
 }
 
+/* syncfs n'existe dans la libc d'Android qu'à partir de l'API 28 : appel système direct sinon. */
+#if defined(__ANDROID__) && __ANDROID_API__ < 28
+#include <sys/syscall.h>
+static int sb_syncfs(int fd) { return (int)syscall(__NR_syncfs, fd); }
+#else
+#define sb_syncfs syncfs
+#endif
+
+static int pwrite_direct(int fd, const void *b, size_t n, off_t pos)
+{
+    ssize_t w = pwrite(fd, b, n, pos);
+    if (w < 0 && errno == EINVAL && retirer_direct(fd) == 0) w = pwrite(fd, b, n, pos);
+    return w == (ssize_t)n ? 0 : -1;
+}
+
+static int pread_direct(int fd, void *b, size_t n, off_t pos)
+{
+    ssize_t r = pread(fd, b, n, pos);
+    if (r < 0 && errno == EINVAL && retirer_direct(fd) == 0) r = pread(fd, b, n, pos);
+    return r == (ssize_t)n ? 0 : -1;
+}
+
 static int ouvrir(const char *chemin, int flags, int *direct)
 {
     int fd = open(chemin, flags | O_DIRECT, 0644);
@@ -119,7 +141,7 @@ static void vider_cache(const char *chemin)
 
 static void info_alignement(passe_t *p, int fd)
 {
-#if defined(STATX_DIOALIGN)
+#if defined(STATX_DIOALIGN) && (!defined(__ANDROID__) || __ANDROID_API__ >= 30)
     struct statx sx;
     if (statx(fd, "", AT_EMPTY_PATH, STATX_DIOALIGN, &sx) == 0 && (sx.stx_mask & STATX_DIOALIGN) &&
         sx.stx_dio_mem_align) {
@@ -134,6 +156,11 @@ static void info_alignement(passe_t *p, int fd)
 
 static void statut_direct(passe_t *p, int direct, double cache)
 {
+    if (direct && sb_repli_direct) {
+        passe_info(p, "acces_direct", "acces direct accepte puis refuse par le systeme de fichiers (EINVAL) : "
+                                      "mesure a travers le cache du systeme");
+        return;
+    }
     if (!direct)
         passe_info(p, "acces_direct", "acces direct indisponible : mesure a travers le cache du systeme");
     else if (cache >= 0 && cache < 0.01)
@@ -388,7 +415,7 @@ static void run_petits(const test_def *t, contexte_t *c, void *etat, passe_t *p)
         }
         close(fd);
     }
-    syncfs(dfd);
+    sb_syncfs(dfd);
     double t_creation = maintenant() - t0;
 
     for (int i = 0; i < PETITS_NB; i++) {        /* cache vidé hors mesure */
@@ -415,7 +442,7 @@ static void run_petits(const test_def *t, contexte_t *c, void *etat, passe_t *p)
         snprintf(ch, sizeof ch, "%s/f%05d.bin", dossier_petits, i);
         unlink(ch);
     }
-    syncfs(dfd);
+    sb_syncfs(dfd);
     double t_suppr = maintenant() - t0;
     close(dfd);
     rmdir(dossier_petits);
@@ -623,7 +650,7 @@ static void run_endu(const test_def *t, contexte_t *c, void *etat, passe_t *p)
     /* prétest : 10 s d'écriture pour estimer le volume */
     double t0 = maintenant();
     while (maintenant() - t0 < 10.0 && pos_e < nb) {
-        if (pwrite(fd, bloc_pour(pos_e), BLOC, (off_t)(pos_e * BLOC)) != (ssize_t)BLOC) break;
+        if (pwrite_direct(fd, bloc_pour(pos_e), BLOC, (off_t)(pos_e * BLOC)) != 0) break;
         pos_e++;
     }
     fsync(fd);
@@ -657,14 +684,14 @@ static void run_endu(const test_def *t, contexte_t *c, void *etat, passe_t *p)
     for (int sec = 1; sec <= ENDU_DUREE && !erreur; ) {
         int en_ecriture = ((sec - 1) % (ENDU_ECRIT_S + ENDU_LIT_S)) < ENDU_ECRIT_S;
         if (en_ecriture) {
-            if (pwrite(fd, bloc_pour(pos_e), BLOC, (off_t)(pos_e * BLOC)) != (ssize_t)BLOC) erreur = errno ? errno : EIO;
+            if (pwrite_direct(fd, bloc_pour(pos_e), BLOC, (off_t)(pos_e * BLOC)) != 0) erreur = errno ? errno : EIO;
             pos_e = (pos_e + 1) % nb;
             ecrits++;
             if (ecrits >= nb) max_ecrit = nb;
             else if (pos_e > max_ecrit) max_ecrit = pos_e;
         } else {
             uint64_t zone = max_ecrit ? max_ecrit : 1;
-            if (pread(fd, lu, BLOC, (off_t)((pos_l % zone) * BLOC)) != (ssize_t)BLOC) erreur = errno ? errno : EIO;
+            if (pread_direct(fd, lu, BLOC, (off_t)((pos_l % zone) * BLOC)) != 0) erreur = errno ? errno : EIO;
             pos_l++;
         }
         compte++;

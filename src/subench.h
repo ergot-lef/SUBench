@@ -8,7 +8,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
-#define SUBENCH_VERSION   "0.4.0"
+#define SUBENCH_VERSION   "0.5.0"
 #define SUBENCH_FORMAT    "subench-1"
 #define SUBENCH_GRAINE    0x5355424E43480001ULL   /* « SUBNCH » + 1 : graine globale */
 
@@ -127,6 +127,8 @@ void      *alloc_alignee(size_t taille, size_t alignement);
 void       libere_alignee(void *p);
 int        ecrire_tout(int fd, const void *buf, size_t n);
 int        lire_tout(int fd, void *buf, size_t n);
+int        retirer_direct(int fd);
+extern int sb_repli_direct;
 
 /* Générateur pseudo-aléatoire de référence : xoshiro256** amorcé par splitmix64. */
 typedef struct { uint64_t s[4]; } rng_t;
@@ -198,6 +200,7 @@ void topologie_json(FILE *f);
 extern const test_def TESTS_GPU[];
 extern const test_def TESTS_VIDEO[];
 extern const test_def TESTS_SSD[];
+extern const test_def TESTS_ACCEL[];
 void gpu_fermer(void);
 void video_liberer(void);
 void sys_capteur_disque(const char *dossier, char *chemin, size_t n);
