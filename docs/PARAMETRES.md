@@ -34,6 +34,9 @@ Graine globale : `SUBENCH_GRAINE = 0x5355424E43480001`. Chaque usage la combine 
 | Photos et textes du PDF | `SUBENCH_GRAINE ^ 0x9DF` |
 | Signal audio | `SUBENCH_GRAINE ^ 0xA0D10` |
 | Page OCR n° n (0 à 5) | `SUBENCH_GRAINE ^ (0x0C40 + n)` |
+| Invocations GPU vérifiées | `SUBENCH_GRAINE ^ 0x6B0` |
+| Données des transferts GPU | `SUBENCH_GRAINE ^ 0x7C1E` |
+| Clip vidéo | `SUBENCH_GRAINE ^ 0x51DE0` |
 
 ## 3. Protocole
 
@@ -46,7 +49,9 @@ Graine globale : `SUBENCH_GRAINE = 0x5355424E43480001`. Chaque usage la combine 
 | Seuil « non similaire » | Écart de la métrique principale supérieur à 5 % |
 | Pause entre familles | Jusqu'à température de départ + 5 °C, 120 s au maximum |
 | Capteurs | Relevés toutes les 0,5 s pendant chaque passe (température max., fréquence moyenne) ; énergie RAPL avant/après |
-| Endurance CPU | 60 s en Express et avec `--test`, 300 s en Standard |
+| Endurance CPU | 60 s en Express et avec `--test`, 300 s en Standard, 600 s en Complet |
+| Endurance GPU | 300 s en Complet, 60 s avec `--test` |
+| Profils | Express ⊂ Standard ⊂ Complet ; « endurance-ssd » est un profil séparé, jamais lancé par défaut |
 | Test « 1 cœur » | Premier CPU utilisable, ou celui donné par `--cpu` |
 | Test « tous les cœurs » | Un thread par CPU logique utilisable, chacun fixé sur son CPU |
 
@@ -60,6 +65,8 @@ Graine globale : `SUBENCH_GRAINE = 0x5355424E43480001`. Chaque usage la combine 
 | Compression | miniz 3.0.2 (MIT), intégrée au programme |
 | JPEG et rendu de police | stb_image_write et stb_truetype (domaine public), intégrés |
 | MP3 | Shine (LGPL 2), intégré, calcul en virgule fixe |
+| Vulkan | En-têtes Khronos 1.3.275 (Apache 2.0 ou MIT) fournis ; bibliothèque `libvulkan.so.1` chargée à l'exécution. Programme de calcul SPIR-V compilé depuis `shaders/calcul.comp` |
+| Vidéo | Bibliothèques FFmpeg du système (libavcodec, version notée) : libx264, libx265, libsvtav1, VA-API |
 | OCR | Tesseract et Leptonica du système (version notée dans le JSON), modèle `fra.traineddata` de tessdata_fast fourni dans `data/` (SHA-256 `ced03756…45ca`) |
 
 ## 5. Charges et validations
@@ -121,10 +128,43 @@ Graine globale : `SUBENCH_GRAINE = 0x5355424E43480001`. Chaque usage la combine 
 | `ocr.1t`, `ocr.nt` | 6 pages A4 à 600 DPI en niveaux de gris (2 texte seul, 2 mixtes, 2 photo + légende), DejaVu Serif 11 pt, inclinaisons 0,6 / −0,8 / 0,4 / −0,5 / 0,7 / −0,3°, grain ±3 ; redressement Leptonica `pixDeskew` puis Tesseract LSTM, segmentation automatique, 600 DPI déclarés | Qualité : caractères corrects ≥ 98 % valide, ≥ 90 % dégradé ; pages contrôlées par empreinte | pages `0x4d09285b8f9eb3c6` ; 99,97 % sur la machine de référence |
 | `zip` | 16 binaires de 4 Mio, 24 images PPM 1024 × 1024, 24 textes de 4 Mio ; Deflate niveau 6, 1 thread, ordre alphabétique, date 1980-01-01 00:00 UTC | Exacte : empreinte de l'archive + chaque fichier décompressé | `0xe1d9d3aa4a6eb70d`, 156 968 513 octets (archive vérifiée avec Python `zipfile`) |
 
+### Carte graphique (Vulkan)
+
+| Test | Charge canonique | Validation |
+| --- | --- | --- |
+| `gpu.calcul` | 1 048 576 invocations (groupes de 256) × 65 536 itérations de x = x·a + b (a = 0,9999 − (i mod 7)·10⁻⁵, b = 10⁻⁴, x₀ = i/n, simple précision) et h = xorshift32(h) (h₀ = i·2654435761 + 1) ; 16 appels de 4 096 itérations | Exacte sur l'entier, tolérance relative 2·10⁻³ sur la virgule (erreur d'arrondi attendue ≈ 6·10⁻⁴), 1 024 invocations recalculées sur le CPU |
+| `gpu.transferts` | 256 Mio, 4 copies CPU → GPU puis 4 copies GPU → CPU, après une copie de préchauffage dans chaque sens | Exacte |
+| `gpu.endurance` | Appels de `gpu.calcul` enchaînés, débit et température chaque seconde | Sans erreur du pilote |
+
+Choix du périphérique : GPU séparé, puis intégré, puis virtuel, puis pilote logiciel (signalé : « c'est le CPU qui calcule »). Débit de transfert = 256 Mio × 4 / temps, en Go/s décimaux.
+
+### Vidéo
+
+| Paramètre | Valeur |
+| --- | --- |
+| Clip | 150 images 1920 × 1080, 30 images/s, YUV 4:2:0, généré en entiers |
+| Réglages communs | Débit visé 8 Mbit/s, GOP 60, pas de B-frames |
+| Logiciel | libx264 preset medium, libx265 preset medium, libsvtav1 preset 8 en prédiction faible latence ; tous les cœurs |
+| Matériel | h264_vaapi, hevc_vaapi, av1_vaapi ; surfaces NV12 ; envoi des images au GPU compris dans la mesure |
+| Mesure | Temps des appels d'encodage seulement (préparation des images hors mesure) |
+| Validation | Décodage hors mesure : 150 images, PSNR moyen de la luminance ≥ 30 dB valide, ≥ 25 dB dégradé. Les octets dépendent de la version de l'encodeur : pas d'empreinte exacte |
+
+Un encodeur absent ou refusé par le matériel donne « non disponible » avec le message de FFmpeg.
+
+### Endurance du SSD (profil séparé)
+
+| Paramètre | Valeur |
+| --- | --- |
+| Prétest | 10 s d'écriture ; volume estimé = débit × 400 s, affiché avant confirmation |
+| Cycle | 60 s d'écriture (fichier de 20 Gio réécrit en boucle, blocs de 1 Mio) puis 30 s de lecture, pendant 600 s |
+| Capteur | Température du disque testé (hwmon NVMe ou drivetemp SATA), écrite dans `conditions.capteur_disque` |
+| Mesures | Débit chaque seconde, perte en écriture (3 premières secondes contre 10 dernières), température maximale, volume écrit |
+
 ### Endurance
 
 | Test | Charge canonique | Validation | Résultat attendu |
 | --- | --- | --- | --- |
+| `cpu.chaque` (Complet) | `cpu.indep` sur chaque CPU logique l'un après l'autre | Exacte | — |
 | `endurance.cpu` | Blocs de 4 194 304 itérations de `cpu.indep` sur tous les CPU logiques | Exacte : chaque bloc doit donner la même empreinte | `0x925c910d94b99eff` |
 
 Perte de performance : moyenne des 10 premières secondes contre les 10 dernières en Express ; première minute contre dernière minute en Standard.
@@ -136,6 +176,8 @@ Perte de performance : moyenne des 10 premières secondes contre les 10 dernièr
 - **Gros fichier :** 3 814 Mio, un nombre entier de blocs de 1 Mio, indispensable pour l'accès direct.
 - **PDF :** police Helvetica standard non embarquée (une police embarquée demanderait un sous-ensemble TrueType ; prévu plus tard).
 - **OCR :** pas de détection d'orientation (les pages sont droites, seulement inclinées), contrairement à `--rotate-pages` d'OCRmyPDF dans Numeriser. Les pages sont générées plutôt que fournies dans un pack, ce qui garantit des pages identiques et un texte de référence exact.
+- **Transferts GPU :** 256 Mio au lieu de 1 Gio, pour tenir dans les cartes de 1 Go comme la Radeon HD 7850.
+- **Vidéo sur la Vita :** non prévue (pas de VA-API).
 - **`sto.checksum_disque`** est lancé avec les tests du quotidien, après `hash.sha256`, pour pouvoir dire si le goulot est le disque ou le CPU.
 
 ## 7. Format JSON (`subench-1`)

@@ -1,0 +1,30 @@
+// SUBench — charge GPU canonique (section 4.6 du cahier des charges).
+// Chaque invocation i fait « iter » itérations de deux chaînes :
+//   virgule : x = x * a + b       (a = 0,9999 - (i mod 7) × 10^-5, b = 10^-4, x0 = i / n)
+//   entier  : h = xorshift32(h)   (h0 = i × 2654435761 + 1)
+// L'état est relu et réécrit à chaque appel : la charge est découpée en plusieurs
+// appels courts pour ne pas déclencher le chien de garde du pilote graphique.
+// Compilation : glslangValidator -V --target-env vulkan1.1 calcul.comp -o calcul.spv
+#version 450
+layout(local_size_x = 256) in;
+layout(std430, binding = 0) buffer Virgule { float x[]; };
+layout(std430, binding = 1) buffer Entier { uint h[]; };
+layout(push_constant) uniform Parametres { uint n; uint iter; uint debut; } pc;
+
+void main()
+{
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= pc.n) return;
+    float v = (pc.debut != 0u) ? float(i) / float(pc.n) : x[i];
+    uint e = (pc.debut != 0u) ? i * 2654435761u + 1u : h[i];
+    float a = 0.9999 - float(i % 7u) * 1e-5;
+    float b = 1e-4;
+    for (uint k = 0u; k < pc.iter; k++) {
+        v = v * a + b;
+        e ^= e << 13;
+        e ^= e >> 17;
+        e ^= e << 5;
+    }
+    x[i] = v;
+    h[i] = e;
+}

@@ -29,7 +29,7 @@ static void aide(void)
 {
     printf("SUBench %s - Standard Universal Bench\n\n"
            "Usage : subench [options]\n"
-           "  --profil express|standard   profil a lancer (sans option : menu)\n"
+           "  --profil NOM                express, standard, complet ou endurance-ssd (sans option : menu)\n"
            "  --dossier CHEMIN            dossier de test pour le stockage (defaut : dossier courant)\n"
            "  --sortie CHEMIN             dossier des resultats (defaut : ./subench-resultats)\n"
            "  --test ID[,ID...]           lancer seulement ces tests (charge inchangee)\n"
@@ -51,7 +51,9 @@ static int selectionne(const test_def *t, int profil, const char *filtre)
             if (strcmp(tok, t->id) == 0) return 1;
         return 0;
     }
-    return (t->profils & profil) != 0;
+    int masque = profil;
+    if (profil == PROFIL_COMPLET) masque |= PROFIL_STANDARD;       /* Complet = Standard + tests longs */
+    return (t->profils & masque) != 0;
 }
 
 static void lister(const famille_t *fam, int nf)
@@ -113,6 +115,7 @@ int main(int argc, char **argv)
         setenv("OMP_THREAD_LIMIT", "1", 1);
         setenv("OMP_NUM_THREADS", "1", 1);
         setenv("OMP_WAIT_POLICY", "PASSIVE", 1);
+        setenv("SVT_LOG", "1", 1);           /* SVT-AV1 : seulement les erreurs */
         execv("/proc/self/exe", argv);       /* en cas d'échec, on continue tel quel */
     }
     setenv("TZ", "UTC0", 1);         /* dates du ZIP identiques partout */
@@ -143,10 +146,13 @@ int main(int argc, char **argv)
     famille_t fam[] = {{TESTS_CPU, NULL, "Calcul"},
                        {TESTS_SMT, NULL, "Threads, SMT et familles de coeurs"},
                        {TESTS_MEM, NULL, "Memoire"},
+                       {TESTS_GPU, NULL, "Carte graphique (Vulkan)"},
                        {TESTS_STOCKAGE, NULL, "Stockage"},
+                       {TESTS_SSD, NULL, "Endurance du SSD"},
                        {TESTS_QUOTIDIEN, &TEST_CHECKSUM_DISQUE, "Quotidien"},
                        {TESTS_DOCUMENTS, NULL, "Documents (PDF, audio)"},
                        {TESTS_OCR, NULL, "OCR"},
+                       {TESTS_VIDEO, NULL, "Video"},
                        {TESTS_ENDURANCE, NULL, "Endurance"}};
     int nf = (int)(sizeof fam / sizeof fam[0]);
     if (liste) {
@@ -162,8 +168,10 @@ int main(int argc, char **argv)
     if (profil_txt) {
         if (!strcmp(profil_txt, "express")) profil = PROFIL_EXPRESS;
         else if (!strcmp(profil_txt, "standard")) profil = PROFIL_STANDARD;
+        else if (!strcmp(profil_txt, "complet")) profil = PROFIL_COMPLET;
+        else if (!strcmp(profil_txt, "endurance-ssd")) profil = PROFIL_SSD;
         else {
-            fprintf(stderr, "Profil inconnu : %s (express ou standard)\n", profil_txt);
+            fprintf(stderr, "Profil inconnu : %s (express, standard, complet ou endurance-ssd)\n", profil_txt);
             return 2;
         }
     } else if (filtre) {
@@ -172,19 +180,26 @@ int main(int argc, char **argv)
         printf("\nChoisis un profil :\n"
                "  1. Express  (environ 5 min sur le PC de reference)\n"
                "  2. Standard (30 a 45 min)\n"
-               "  3. Lister les tests\n"
+               "  3. Complet  (environ 1 h 30 : Standard + video, chaque coeur, endurances CPU et GPU longues)\n"
+               "  4. Endurance SSD (10 min, ecrit plusieurs centaines de Go : confirmation demandee)\n"
+               "  5. Lister les tests\n"
                "  0. Quitter\n> ");
         fflush(stdout);
         char rep[16] = "";
         if (!fgets(rep, sizeof rep, stdin)) return 0;
         if (rep[0] == '1') profil = PROFIL_EXPRESS;
         else if (rep[0] == '2') profil = PROFIL_STANDARD;
-        else if (rep[0] == '3') {
+        else if (rep[0] == '3') profil = PROFIL_COMPLET;
+        else if (rep[0] == '4') profil = PROFIL_SSD;
+        else if (rep[0] == '5') {
             lister(fam, nf);
             return 0;
         } else return 0;
     }
-    const char *nom_profil = filtre ? "selection" : (profil == PROFIL_EXPRESS ? "express" : "standard");
+    const char *nom_profil = filtre ? "selection"
+                             : profil == PROFIL_EXPRESS ? "express"
+                             : profil == PROFIL_STANDARD ? "standard"
+                             : profil == PROFIL_COMPLET ? "complet" : "endurance-ssd";
 
     contexte_t ctx;
     memset(&ctx, 0, sizeof ctx);
@@ -193,7 +208,9 @@ int main(int argc, char **argv)
     ctx.cpu_un = cpu_choisi >= 0 ? cpu_choisi : ctx.cpus[0];
     snprintf(ctx.dossier, sizeof ctx.dossier, "%s", dossier);
     ctx.oui = oui;
-    ctx.endurance_s = (profil == PROFIL_STANDARD && !filtre) ? 300 : 60;   /* --test : 60 s */
+    ctx.endurance_s = filtre ? 60 : profil == PROFIL_COMPLET ? 600 : profil == PROFIL_STANDARD ? 300 : 60;
+    ctx.endurance_gpu_s = filtre ? 60 : 300;
+    sys_capteur_disque(ctx.dossier, ctx.disque_temp, sizeof ctx.disque_temp);
     ctx.resultat_precedent = resultat_precedent;
 
     signal(SIGINT, sur_signal);
@@ -262,6 +279,7 @@ int main(int argc, char **argv)
     fputs(", \"energie\": ", json); json_chaine(json, sys_statut_energie());
     fputs(", \"cpu_un_coeur\": ", json); json_nombre(json, ctx.cpu_un);
     fputs(", \"endurance_s\": ", json); json_nombre(json, ctx.endurance_s);
+    fputs(", \"capteur_disque\": ", json); json_chaine(json, ctx.disque_temp);
     fputs("},\n\"tests\": [\n", json);
 
     /* ---------------- tests */
@@ -287,6 +305,8 @@ int main(int argc, char **argv)
         }
     }
     stockage_nettoyer();
+    gpu_fermer();
+    video_liberer();
     double duree = maintenant() - debut;
     fprintf(json, "\n],\n\"duree_totale_s\": ");
     json_nombre(json, duree);

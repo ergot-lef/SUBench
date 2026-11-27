@@ -14,7 +14,7 @@ SUBench measures what a machine actually does, **in seconds, GB/s and joules**, 
 
 The program interface and reports are in French; test IDs are stable identifiers.
 
-## Status: phases 1 and 2 (Linux)
+## Status: phases 1, 2 and 4 (Linux)
 
 | Family | Tests |
 | --- | --- |
@@ -23,9 +23,11 @@ The program interface and reports are in French; test IDs are stable identifiers
 | Memory | L1/L2/L3/RAM cache staircase, 80 MiB working set, RAM read, write and copy bandwidth |
 | Storage | sequential write and read (direct I/O verified), small files, SSD fast cache |
 | Everyday | SHA-256, CRC32 and xxHash64 in memory, ZIP compression, file checksum from disk, 50-page PDF export, MP3 encoding, OCR of 6 scanned pages at 600 DPI |
-| Endurance | full CPU load, second-by-second curve (throttling) |
+| GPU | Vulkan compute, CPU ↔ GPU transfers (PCIe bandwidth on a discrete card), endurance |
+| Video | H.264, H.265 and AV1 in software (x264, x265, SVT-AV1) and hardware (VA-API), with PSNR |
+| Endurance | full CPU and GPU load, second-by-second curves (throttling); SSD in a separate profile |
 
-Compute and memory tests run on **1 core** and on **all cores**. Planned next: Android (Termux), hardware acceleration (AES, SHA, vector, AI), Vulkan GPU, video encoding, SSD endurance, PS Vita.
+Compute and memory tests run on **1 core** and on **all cores**. Planned next (phase 3): Android (Termux), hardware acceleration (AES, SHA, vector, AI); then the PS Vita.
 
 ## Build and run
 
@@ -38,12 +40,16 @@ make
 
 You need a C compiler (`clang` or `gcc`) and `make`. For the OCR module, also install Tesseract and Leptonica with their headers (`tesseract` and `leptonica` on Arch/CachyOS, `libtesseract-dev` on Debian/Ubuntu); without them SUBench still builds and reports OCR as "non disponible". Keep the `data/` folder next to the program (French Tesseract model).
 
+The GPU goes through Vulkan, loaded at run time: no headers to install, a Vulkan driver is enough (Mesa, NVIDIA…). Video uses the FFmpeg libraries (`ffmpeg` package on Arch/CachyOS, `libavcodec-dev` on Debian/Ubuntu); hardware encoding goes through VA-API.
+
 Without options, a menu offers the profiles:
 
 | Profile | Indicative duration (i7-4770K) | Content |
 | --- | --- | --- |
 | Express | about 5 to 10 min | compute on 1 and all cores, cache staircase, RAM bandwidth, sequential storage, hashes, ZIP, 60 s endurance |
-| Standard | 30 to 45 min | everything: threads and SMT, PDF, MP3, OCR, 300 s endurance, SSD cache test (20 GiB written) |
+| Standard | 30 to 45 min | everything: threads and SMT, GPU, PDF, MP3, OCR, 300 s endurance, SSD cache test (20 GiB written) |
+| Complet | about 1 h 30 | Standard + video, each core one by one, 10 min CPU and 5 min GPU endurance |
+| Endurance SSD | 10 min | separate profile: pre-test, estimated written volume (often several hundred GB), confirmation, then write/read loop with SSD temperature |
 
 Useful options:
 
@@ -77,4 +83,4 @@ The program never makes them up: it states the reason.
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Bundled third-party code and data, each with its license in its folder: [miniz](https://github.com/richgel999/miniz) (MIT), [stb](https://github.com/nothings/stb) (public domain), [Shine](https://github.com/toots/shine) (LGPL 2), French [tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) model (Apache 2.0), DejaVu Serif font (Bitstream Vera free license).
+MIT, see [LICENSE](LICENSE). Bundled third-party code and data, each with its license in its folder: [miniz](https://github.com/richgel999/miniz) (MIT), [stb](https://github.com/nothings/stb) (public domain), [Shine](https://github.com/toots/shine) (LGPL 2), [Vulkan headers](https://github.com/KhronosGroup/Vulkan-Headers) (Apache 2.0 or MIT), French [tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) model (Apache 2.0), DejaVu Serif font (Bitstream Vera free license).

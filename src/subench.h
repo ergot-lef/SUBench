@@ -8,7 +8,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
-#define SUBENCH_VERSION   "0.2.0"
+#define SUBENCH_VERSION   "0.4.0"
 #define SUBENCH_FORMAT    "subench-1"
 #define SUBENCH_GRAINE    0x5355424E43480001ULL   /* « SUBNCH » + 1 : graine globale */
 
@@ -18,7 +18,7 @@
 #define GIO  (1024ULL * 1024ULL * 1024ULL)
 
 /* ------------------------------------------------------------ profils */
-enum { PROFIL_EXPRESS = 1, PROFIL_STANDARD = 2 };
+enum { PROFIL_EXPRESS = 1, PROFIL_STANDARD = 2, PROFIL_COMPLET = 4, PROFIL_SSD = 8 };
 
 /* ------------------------------------------------------------ statuts */
 typedef enum {
@@ -115,6 +115,8 @@ struct contexte {
     char   dossier[1024];     /* dossier de test pour le stockage */
     int    oui;               /* confirmations automatiques */
     int    endurance_s;       /* durée de l'endurance CPU */
+    int    endurance_gpu_s;   /* durée de l'endurance GPU */
+    char   disque_temp[512];  /* capteur de température du disque testé, vide si absent */
     /* accès aux résultats précédents (médiane de la métrique principale) */
     double (*resultat_precedent)(const char *id, const char *metrique, int *trouve);
 };
@@ -193,6 +195,12 @@ extern const test_def TESTS_SMT[];
 extern const test_def TESTS_DOCUMENTS[];
 extern const test_def TESTS_OCR[];
 void topologie_json(FILE *f);
+extern const test_def TESTS_GPU[];
+extern const test_def TESTS_VIDEO[];
+extern const test_def TESTS_SSD[];
+void gpu_fermer(void);
+void video_liberer(void);
+void sys_capteur_disque(const char *dossier, char *chemin, size_t n);
 
 /* fin de liste : id == NULL */
 

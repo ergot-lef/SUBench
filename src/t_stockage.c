@@ -14,6 +14,7 @@
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
+#include <stdio.h>
 
 #define BLOC       MIO
 #define POOL_BLOCS 64
@@ -23,13 +24,14 @@
 #define PETITS_NB  10000
 #define PETITS_TAILLE 4096
 
-static char chemin_seq[1200], chemin_cache[1200], dossier_petits[1200];
+static char chemin_seq[1200], chemin_cache[1200], dossier_petits[1200], chemin_endu[1200];
 static uint8_t *pool = NULL;
 
 void stockage_nettoyer(void)
 {
     if (chemin_seq[0]) unlink(chemin_seq);
     if (chemin_cache[0]) unlink(chemin_cache);
+    if (chemin_endu[0]) unlink(chemin_endu);
     if (dossier_petits[0]) {
         char ch[1300];
         for (int i = 0; i < PETITS_NB; i++) {
@@ -575,3 +577,158 @@ void stockage_reference_sha(char out[65])
     sha256_fin(&s, d);
     sha256_hex(d, out);
 }
+
+/* ---------------------------------------------------------------- endurance du SSD */
+#define ENDU_OCTETS   (20ULL * GIO)
+#define ENDU_DUREE    600
+#define ENDU_ECRIT_S  60
+#define ENDU_LIT_S    30
+
+static double lire_temp(const char *chemin)
+{
+    if (!chemin[0]) return -1;
+    FILE *f = fopen(chemin, "r");
+    if (!f) return -1;
+    char b[32];
+    double v = -1;
+    if (fgets(b, sizeof b, f)) v = atof(b) / 1000.0;
+    fclose(f);
+    return v;
+}
+
+static int setup_endu(const test_def *t, contexte_t *c, void **etat, passe_t *d)
+{
+    (void)t; (void)etat;
+    if (preparer_pool() != 0) {
+        passe_echec(d, STATUT_ECHEC, "echec : memoire insuffisante (64 Mio)");
+        return -1;
+    }
+    snprintf(chemin_endu, sizeof chemin_endu, "%s/subench-endurance.bin", c->dossier);
+    return verifier_espace(c->dossier, (double)ENDU_OCTETS + GIO, d);
+}
+
+static void run_endu(const test_def *t, contexte_t *c, void *etat, passe_t *p)
+{
+    (void)t; (void)etat;
+    int direct;
+    unlink(chemin_endu);
+    int fd = ouvrir(chemin_endu, O_RDWR | O_CREAT | O_TRUNC, &direct);
+    if (fd < 0) {
+        passe_echec(p, STATUT_ECHEC, "echec : creation impossible (%s)", strerror(errno));
+        return;
+    }
+    uint8_t *lu = alloc_alignee(BLOC, 2 * MIO);
+    uint64_t nb = ENDU_OCTETS / BLOC, pos_e = 0, pos_l = 0, ecrits = 0, max_ecrit = 0;
+
+    /* prétest : 10 s d'écriture pour estimer le volume */
+    double t0 = maintenant();
+    while (maintenant() - t0 < 10.0 && pos_e < nb) {
+        if (pwrite(fd, bloc_pour(pos_e), BLOC, (off_t)(pos_e * BLOC)) != (ssize_t)BLOC) break;
+        pos_e++;
+    }
+    fsync(fd);
+    double debit_pre = (double)pos_e * BLOC / (maintenant() - t0) / 1e6;
+    ecrits = pos_e;
+    max_ecrit = pos_e;
+    double estime = debit_pre * 1e6 * (ENDU_DUREE * (double)ENDU_ECRIT_S / (ENDU_ECRIT_S + ENDU_LIT_S)) / 1e9;
+    printf("  Pretest : %.0f Mo/s en ecriture -> volume ecrit estime sur 10 min : environ %.0f Go\n", debit_pre, estime);
+    printf("  (volume estime = debit mesure x 400 s d'ecriture ; les phases de lecture n'usent pas le SSD)\n");
+    if (!c->oui && isatty(0)) {
+        printf("  Continuer ? [o/N] ");
+        fflush(stdout);
+        char rep[8] = "";
+        if (!fgets(rep, sizeof rep, stdin) || (rep[0] != 'o' && rep[0] != 'O')) {
+            close(fd);
+            unlink(chemin_endu);
+            libere_alignee(lu);
+            passe_echec(p, STATUT_NON_DISPONIBLE, "annule par l'utilisateur avant l'endurance");
+            return;
+        }
+    }
+
+    serie_t *s_deb = serie_nouvelle(p, "debit_endurance", "Debit chaque seconde (ecriture puis lecture)", "s", "Mo/s");
+    serie_t *s_ecr = serie_nouvelle(p, "ecriture_seule", "Debit d'ecriture chaque seconde", "s", "Mo/s");
+    serie_t *s_tmp = serie_nouvelle(p, "temperature_ssd", "Temperature du SSD", "s", "C");
+    double *debits_e = calloc(ENDU_DUREE + 2, sizeof(double)), lect_somme = 0, tmax = -1;
+    int ne = 0, nl = 0, erreur = 0;
+    t0 = maintenant();
+    double t_prec = t0;
+    uint64_t compte = 0;
+    for (int sec = 1; sec <= ENDU_DUREE && !erreur; ) {
+        int en_ecriture = ((sec - 1) % (ENDU_ECRIT_S + ENDU_LIT_S)) < ENDU_ECRIT_S;
+        if (en_ecriture) {
+            if (pwrite(fd, bloc_pour(pos_e), BLOC, (off_t)(pos_e * BLOC)) != (ssize_t)BLOC) erreur = errno ? errno : EIO;
+            pos_e = (pos_e + 1) % nb;
+            ecrits++;
+            if (ecrits >= nb) max_ecrit = nb;
+            else if (pos_e > max_ecrit) max_ecrit = pos_e;
+        } else {
+            uint64_t zone = max_ecrit ? max_ecrit : 1;
+            if (pread(fd, lu, BLOC, (off_t)((pos_l % zone) * BLOC)) != (ssize_t)BLOC) erreur = errno ? errno : EIO;
+            pos_l++;
+        }
+        compte++;
+        double tn = maintenant();
+        if (tn - t0 >= sec) {
+            if (en_ecriture && ((sec % (ENDU_ECRIT_S + ENDU_LIT_S)) == ENDU_ECRIT_S)) fsync(fd);
+            double d = (double)compte * BLOC / (tn - t_prec) / 1e6;
+            double te = lire_temp(c->disque_temp);
+            serie_point(s_deb, sec, d);
+            if (en_ecriture) {
+                serie_point(s_ecr, sec, d);
+                debits_e[ne++] = d;
+            } else {
+                lect_somme += d;
+                nl++;
+            }
+            if (te > 0) serie_point(s_tmp, sec, te);
+            if (te > tmax) tmax = te;
+            if (sec % 30 == 0) {
+                printf("    %3d s : %s %.0f Mo/s", sec, en_ecriture ? "ecriture" : "lecture ", d);
+                if (te > 0) printf(", %.0f C", te);
+                printf("\n");
+                fflush(stdout);
+            }
+            compte = 0;
+            t_prec = tn;
+            sec++;
+        }
+    }
+    fsync(fd);
+    close(fd);
+    unlink(chemin_endu);
+    libere_alignee(lu);
+    if (erreur) {
+        free(debits_e);
+        passe_echec(p, STATUT_ECHEC, "echec : erreur d'entree-sortie (%s)", strerror(erreur));
+        return;
+    }
+    int k = ne < 10 ? ne : 10;
+    double debut = mediane(debits_e, ne < 3 ? ne : 3);
+    double v_fin[MAX_PASSES * 4];
+    for (int i = 0; i < k && i < MAX_PASSES * 4; i++) v_fin[i] = debits_e[ne - 1 - i];
+    double fin = mediane(v_fin, k < MAX_PASSES * 4 ? k : MAX_PASSES * 4);
+    metrique(p, "perte", "Perte en ecriture, debut contre fin", "%", 0, debut > 0 ? (debut - fin) / debut * 100 : 0);
+    metrique(p, "debit_debut", "Ecriture au debut (mediane des 3 premieres secondes)", "Mo/s", 1, debut);
+    metrique(p, "debit_fin", "Ecriture a la fin (mediane des dernieres secondes)", "Mo/s", 1, fin);
+    metrique(p, "debit_lecture", "Lecture moyenne", "Mo/s", 1, nl ? lect_somme / nl : 0);
+    metrique(p, "temp_max", "Temperature maximale du SSD", "C", 0, tmax);
+    metrique(p, "volume_ecrit", "Volume ecrit (pretest compris)", "Go", 0, (double)ecrits * BLOC / 1e9);
+    p->valide = 1;
+    snprintf(p->validation, sizeof p->validation, "conforme : 10 min sans erreur d'entree-sortie");
+    statut_direct(p, direct, -1);
+    passe_info(p, "capteur", "%s", c->disque_temp[0] ? c->disque_temp : "pas de capteur de temperature lisible pour ce disque");
+    free(debits_e);
+}
+
+#define CH_ENDU "Profil separe, jamais lance par defaut. Pretest de 10 s pour estimer le volume ecrit, puis " \
+                "confirmation. 10 minutes : cycles de 60 s d'ecriture (fichier de 20 Gio reecrit en boucle, blocs " \
+                "de 1 Mio, acces direct si possible) et 30 s de lecture continue (qui chauffe le controleur sans " \
+                "user le SSD). Debit et temperature du SSD releves chaque seconde."
+
+const test_def TESTS_SSD[] = {
+    {"sto.endurance", "Endurance du SSD", "Stockage", "Courbe", CH_ENDU,
+     "Debit chaque seconde, perte en ecriture entre debut et fin, temperature maximale, volume ecrit",
+     "Exacte : 10 min sans erreur d'entree-sortie", "Refroidissement du SSD (dissipateur), cache rapide, throttle "
+     "thermique du controleur", PROFIL_SSD, 1, 1, 0, setup_endu, run_endu, NULL},
+    {0}};

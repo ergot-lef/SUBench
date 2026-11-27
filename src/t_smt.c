@@ -220,6 +220,30 @@ static void run_familles(const test_def *t, contexte_t *c, void *etat, passe_t *
              ok ? "conforme" : "NON CONFORME", tp->methode);
 }
 
+/* ---------------------------------------------------------------- chaque cœur un par un */
+static void run_chaque(const test_def *t, contexte_t *c, void *etat, passe_t *p)
+{
+    (void)t; (void)etat;
+    serie_t *s = serie_nouvelle(p, "chaque_coeur", "Temps des additions independantes sur chaque CPU", "CPU", "s");
+    double tmin = 1e30, tmax = 0;
+    int cmin = -1, cmax = -1, ok = 1;
+    for (int i = 0; i < c->nb_cpus; i++) {
+        int okc;
+        double dt = chaine_parallele(1, 1, &c->cpus[i], p, &okc);
+        ok &= okc;
+        serie_point(s, c->cpus[i], dt);
+        if (dt < tmin) { tmin = dt; cmin = c->cpus[i]; }
+        if (dt > tmax) { tmax = dt; cmax = c->cpus[i]; }
+    }
+    metrique(p, "temps_min", "Temps du CPU le plus rapide", "s", 0, tmin);
+    metrique(p, "ecart", "Ecart entre le CPU le plus lent et le plus rapide", "%", 0, (tmax / tmin - 1) * 100);
+    metrique(p, "temps_max", "Temps du CPU le plus lent", "s", 0, tmax);
+    passe_info(p, "extremes", "le plus rapide : CPU %d ; le plus lent : CPU %d", cmin, cmax);
+    p->valide = ok;
+    snprintf(p->validation, sizeof p->validation, "%s : resultat conforme sur chacun des %d CPU",
+             ok ? "conforme" : "NON CONFORME", c->nb_cpus);
+}
+
 /* ---------------------------------------------------------------- catalogue */
 #define CH_GAIN "Chaine dependante puis additions independantes (memes charges que cpu.chaine et cpu.indep, " \
                 "chaque thread fait la charge complete) : d'abord un thread par coeur physique, puis un thread par " \
@@ -253,4 +277,9 @@ const test_def TESTS_SMT[] = {
      "Temps, operations par seconde et energie (si lisible) pour chaque famille", "Exacte : resultat de chaque thread",
      "Ce que vaut chaque groupe de coeurs a pleine charge", PROFIL_STANDARD, 3, 0, 1, setup_familles, run_familles,
      NULL},
+    {"cpu.chaque", "Chaque coeur un par un", "Calcul", "Courbe",
+     "Additions independantes (charge de cpu.indep) sur chaque CPU logique, l'un apres l'autre, un seul a la fois.",
+     "Temps sur chaque CPU ; ecart entre le plus rapide et le plus lent", "Exacte : resultat sur chaque CPU",
+     "Familles de coeurs, coeurs favoris du turbo (preferred cores), temperature", PROFIL_COMPLET, 3, 1, 0, NULL,
+     run_chaque, NULL},
     {0}};

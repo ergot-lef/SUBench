@@ -400,6 +400,26 @@ static void disque_physique(const char *source, char *out, size_t n)
     snprintf(out, n, "%s", nom);
 }
 
+/* Capteur de température du disque qui porte le dossier (NVMe ou SATA avec drivetemp). */
+void sys_capteur_disque(const char *dossier, char *chemin, size_t n)
+{
+    chemin[0] = 0;
+    char fs[64], source[512], disque[256];
+    periph_bloc(dossier, fs, sizeof fs, source, sizeof source);
+    disque_physique(source, disque, sizeof disque);
+    if (!disque[0]) return;
+    const char *bases[] = {"/sys/block/%s/device", "/sys/block/%s/device/device"};
+    for (int b = 0; b < 2; b++)
+        for (int h = 0; h < 16; h++) {
+            char base[300], ch[600];
+            snprintf(base, sizeof base, bases[b], disque);
+            snprintf(ch, sizeof ch, "%s/hwmon%d/temp1_input", base, h);
+            if (access(ch, R_OK) == 0) { snprintf(chemin, n, "%s", ch); return; }
+            snprintf(ch, sizeof ch, "%s/hwmon/hwmon%d/temp1_input", base, h);
+            if (access(ch, R_OK) == 0) { snprintf(chemin, n, "%s", ch); return; }
+        }
+}
+
 /* ------------------------------------------------------------ identité JSON */
 static void jkv(FILE *f, const char *cle, const char *val, int virgule)
 {
@@ -635,6 +655,13 @@ void sys_identite_json(FILE *f, const char *dossier)
             lien[l] = 0;
             pilote = strrchr(lien, '/') ? strrchr(lien, '/') + 1 : lien;
         }
+        char gv[64] = "", gl[16] = "", gvm[64] = "", glm[16] = "", lienpc[128], lienmax[128];
+        lire_fichierf(gv, sizeof gv, "/sys/class/drm/card%d/device/current_link_speed", i);
+        lire_fichierf(gl, sizeof gl, "/sys/class/drm/card%d/device/current_link_width", i);
+        lire_fichierf(gvm, sizeof gvm, "/sys/class/drm/card%d/device/max_link_speed", i);
+        lire_fichierf(glm, sizeof glm, "/sys/class/drm/card%d/device/max_link_width", i);
+        snprintf(lienpc, sizeof lienpc, "%s%s%s", gv, gl[0] ? " x" : "", gl);
+        snprintf(lienmax, sizeof lienmax, "%s%s%s", gvm, glm[0] ? " x" : "", glm);
         if (!pr) fputs(", ", f);
         pr = 0;
         fprintf(f, "{\"carte\": %d, ", i);
@@ -643,6 +670,10 @@ void sys_identite_json(FILE *f, const char *dossier)
         jkv(f, "peripherique", dev, 0);
         fputs(", ", f);
         jkv(f, "pilote", pilote, 0);
+        fputs(", ", f);
+        jkv(f, "lien_pcie_actuel", lienpc, 0);
+        fputs(", ", f);
+        jkv(f, "lien_pcie_max", lienmax, 0);
         fputs("}", f);
     }
     fputs("],\n", f);

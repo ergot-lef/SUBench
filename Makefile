@@ -32,19 +32,29 @@ else
   OCR_ETAT   := module OCR : absent (installer tesseract et leptonica pour l'activer)
 endif
 
+# Module vidéo : bibliothèques FFmpeg, détectées par pkg-config
+VIDEO := $(shell pkg-config --exists libavcodec libavutil 2>/dev/null && echo 1)
+ifeq ($(VIDEO),1)
+  VIDEO_CFLAGS := -DAVEC_FFMPEG $(shell pkg-config --cflags libavcodec libavutil)
+  VIDEO_LIBS   := $(shell pkg-config --libs libavcodec libavutil)
+  VIDEO_ETAT   := module video : libavcodec $(shell pkg-config --modversion libavcodec)
+else
+  VIDEO_ETAT   := module video : absent (installer les bibliotheques FFmpeg pour l'activer)
+endif
+
 SRC := src/main.c src/runner.c src/util.c src/hash.c src/json.c src/sys_linux.c src/report.c src/topologie.c \
-       src/t_mem.c src/t_stockage.c src/t_quotidien.c src/t_endurance.c src/t_smt.c src/t_documents.c
+       src/t_mem.c src/t_stockage.c src/t_quotidien.c src/t_endurance.c src/t_smt.c src/t_documents.c src/t_gpu.c
 MINIZ := third_party/miniz/miniz.c third_party/miniz/miniz_tdef.c third_party/miniz/miniz_tinfl.c \
          third_party/miniz/miniz_zip.c
 SHINE := $(wildcard third_party/shine/*.c)
-OBJ := $(SRC:src/%.c=build/%.o) build/t_cpu.o build/t_ocr.o \
+OBJ := $(SRC:src/%.c=build/%.o) build/t_cpu.o build/t_ocr.o build/t_video.o \
        $(MINIZ:third_party/miniz/%.c=build/miniz_%.o) $(SHINE:third_party/shine/%.c=build/shine_%.o)
 
-DEF_OPTIONS := -DSUBENCH_CFLAGS='"$(OPTIONS) ; calcul : $(SANS_VECTO) ; $(OCR_ETAT)"'
+DEF_OPTIONS := -DSUBENCH_CFLAGS='"$(OPTIONS) ; calcul : $(SANS_VECTO) ; $(OCR_ETAT) ; $(VIDEO_ETAT)"'
 
 subench: $(OBJ)
-	$(CC) -o $@ $(OBJ) $(OCR_LIBS) $(LDFLAGS)
-	@echo "SUBench compile ($(OCR_ETAT))"
+	$(CC) -o $@ $(OBJ) $(OCR_LIBS) $(VIDEO_LIBS) $(LDFLAGS) -ldl
+	@echo "SUBench compile ($(OCR_ETAT) ; $(VIDEO_ETAT) ; GPU : Vulkan charge a l'execution)"
 
 build:
 	mkdir -p build
@@ -57,6 +67,15 @@ build/viewer_html.h: web/rapport.html build/bin2c
 
 build/police_ttf.h: data/DejaVuSerif.ttf build/bin2c
 	build/bin2c $< subench_police_ttf > $@
+
+build/calcul_spv.h: shaders/calcul.spv build/bin2c
+	build/bin2c $< subench_calcul_spv > $@
+
+build/t_gpu.o: src/t_gpu.c src/subench.h build/calcul_spv.h | build
+	$(CC) $(CFLAGS) -Wno-missing-field-initializers -c -o $@ $<
+
+build/t_video.o: src/t_video.c src/subench.h | build
+	$(CC) $(CFLAGS) $(VIDEO_CFLAGS) -Wno-unused-function -c -o $@ $<
 
 build/report.o: src/report.c build/viewer_html.h src/subench.h
 	$(CC) $(CFLAGS) -c -o $@ $<
@@ -87,7 +106,7 @@ references: build/references
 	build/references
 
 build/references: tools/references.c $(filter-out build/main.o,$(OBJ))
-	$(CC) $(CFLAGS) -o $@ tools/references.c $(filter-out build/main.o,$(OBJ)) $(OCR_LIBS) $(LDFLAGS)
+	$(CC) $(CFLAGS) -o $@ tools/references.c $(filter-out build/main.o,$(OBJ)) $(OCR_LIBS) $(VIDEO_LIBS) $(LDFLAGS) -ldl
 
 clean:
 	rm -rf build subench
