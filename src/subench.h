@@ -8,7 +8,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
-#define SUBENCH_VERSION   "0.1.0"
+#define SUBENCH_VERSION   "0.2.0"
 #define SUBENCH_FORMAT    "subench-1"
 #define SUBENCH_GRAINE    0x5355424E43480001ULL   /* « SUBNCH » + 1 : graine globale */
 
