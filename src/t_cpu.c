@@ -304,12 +304,7 @@ static void run_crible_compteur(const test_def *t, contexte_t *c, void *etat, pa
     int cpu_fin = sys_cpu_courant();
     snprintf(p->cpus_utilises, sizeof p->cpus_utilises, "%d", cpu_fin);
     if (cpu_debut != cpu_fin) snprintf(p->placement, sizeof p->placement, "migre pendant le test");
-    {   /* on rend la main à tous les CPU */
-        cpu_set_t tous;
-        CPU_ZERO(&tous);
-        for (int i = 0; i < c->nb_cpus; i++) CPU_SET(c->cpus[i], &tous);
-        sched_setaffinity(0, sizeof tous, &tous);
-    }
+    sys_liberer_cpus(c->cpus, c->nb_cpus);   /* on rend la main à tous les CPU */
     double couverts = (double)blocs * SEG_PLAGE;
     metrique(p, "entiers_par_s", "Entiers couverts par seconde", "M/s", 1,
              t_dernier > 0 ? couverts / t_dernier / 1e6 : 0);
@@ -542,12 +537,7 @@ static void run_texte(const test_def *t, contexte_t *c, void *etat, passe_t *p)
     close(fd);
     unlink(chemin);
     snprintf(p->cpus_utilises, sizeof p->cpus_utilises, "%d", sys_cpu_courant());
-    {
-        cpu_set_t tous;
-        CPU_ZERO(&tous);
-        for (int i = 0; i < c->nb_cpus; i++) CPU_SET(c->cpus[i], &tous);
-        sched_setaffinity(0, sizeof tous, &tous);
-    }
+    sys_liberer_cpus(c->cpus, c->nb_cpus);
     if (err || !ok_sync) {
         passe_echec(p, STATUT_ECHEC, "echec : ecriture impossible (%s)", strerror(err ? err : errno));
         return;

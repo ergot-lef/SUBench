@@ -16,6 +16,8 @@
 #include <sys/sysmacros.h>
 #include <sys/utsname.h>
 #include <math.h>
+#include <fcntl.h>
+#include <sys/mman.h>
 #include <unistd.h>
 
 /* ------------------------------------------------------------ lecture de fichiers */
@@ -49,6 +51,75 @@ static long long lire_entierf(const char *fmt, ...)
     va_end(ap);
     if (lire_fichier(chemin, buf, sizeof buf) != 0) return -1;
     return atoll(buf);
+}
+
+/* ------------------------------------------------------------ stockage */
+/* syncfs n'existe dans la libc d'Android qu'à partir de l'API 28 : appel système direct sinon. */
+#if defined(__ANDROID__) && __ANDROID_API__ < 28
+#include <sys/syscall.h>
+static int sb_syncfs(int fd) { return (int)syscall(__NR_syncfs, fd); }
+#else
+#define sb_syncfs syncfs
+#endif
+
+double sys_espace_libre(const char *dossier)
+{
+    struct statvfs sv;
+    if (statvfs(dossier, &sv) != 0) return -1;
+    return (double)sv.f_bavail * (double)sv.f_frsize;
+}
+
+/* Part du fichier présente dans le cache du système (0 à 1), -1 si inconnue. */
+double sys_part_en_cache(const char *chemin, uint64_t taille)
+{
+    int fd = open(chemin, O_RDONLY);
+    if (fd < 0) return -1;
+    void *m = mmap(NULL, taille, PROT_READ, MAP_SHARED, fd, 0);
+    close(fd);
+    if (m == MAP_FAILED) return -1;
+    long page = sysconf(_SC_PAGESIZE);
+    size_t n = (taille + (uint64_t)page - 1) / (uint64_t)page;
+    unsigned char *v = malloc(n);
+    double res = -1;
+    if (v && mincore(m, taille, v) == 0) {
+        size_t k = 0;
+        for (size_t i = 0; i < n; i++) k += v[i] & 1;
+        res = (double)k / (double)n;
+    }
+    free(v);
+    munmap(m, taille);
+    return res;
+}
+
+void sys_vider_cache(const char *chemin)
+{
+    int fd = open(chemin, O_RDONLY);
+    if (fd < 0) return;
+    fdatasync(fd);
+    posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
+    close(fd);
+}
+
+double sys_taille_fichier(const char *chemin)
+{
+    struct stat st;
+    return stat(chemin, &st) == 0 ? (double)st.st_size : -1;
+}
+
+void sys_synchro_dossier(const char *dossier)
+{
+    int dfd = open(dossier, O_RDONLY | O_DIRECTORY);
+    if (dfd < 0) return;
+    sb_syncfs(dfd);
+    close(dfd);
+}
+
+void sys_liberer_cpus(const int *cpus, int n)
+{
+    cpu_set_t tous;
+    CPU_ZERO(&tous);
+    for (int i = 0; i < n; i++) CPU_SET(cpus[i], &tous);
+    sched_setaffinity(0, sizeof tous, &tous);
 }
 
 /* ------------------------------------------------------------ CPU utilisables */
@@ -164,75 +235,6 @@ int sys_batterie_termux(double *temp_c, char *etat, size_t n)
         snprintf(etat, n, "%s", decharge || !branche ? "batterie" : "secteur");
     }
     return 0;
-}
-
-/* ------------------------------------------------------------ threads fixés */
-typedef struct {
-    int idx, cpu, fixe, cpu_debut, cpu_fin;
-    void (*fn)(int, void *);
-    void *arg;
-} fil_t;
-
-static void *fil_corps(void *a)
-{
-    fil_t *f = a;
-    f->fixe = (sys_fixer_cpu(f->cpu) == 0);
-    f->cpu_debut = sys_cpu_courant();
-    f->fn(f->idx, f->arg);
-    f->cpu_fin = sys_cpu_courant();
-    return NULL;
-}
-
-static void liste_cpus(char *out, size_t n, const int *v, int k)
-{
-    out[0] = 0;
-    size_t pos = 0;
-    for (int i = 0; i < k && pos + 8 < n; i++)
-        pos += (size_t)snprintf(out + pos, n - pos, i ? ",%d" : "%d", v[i]);
-}
-
-void lancer_threads(int n, const int *cpus, void (*fn)(int, void *), void *arg, passe_t *p)
-{
-    fil_t *fils = calloc((size_t)n, sizeof *fils);
-    pthread_t *th = calloc((size_t)n, sizeof *th);
-    for (int i = 0; i < n; i++) {
-        fils[i] = (fil_t){.idx = i, .cpu = cpus[i], .fn = fn, .arg = arg};
-        pthread_create(&th[i], NULL, fil_corps, &fils[i]);
-    }
-    for (int i = 0; i < n; i++)
-        pthread_join(th[i], NULL);
-
-    if (p) {
-        int dem[1024] = {0}, uti[1024] = {0}, refuse = 0, migre = 0, avant = 0;
-        for (int i = 0; i < n && i < 1024; i++) {
-            dem[i] = fils[i].cpu;
-            uti[i] = fils[i].cpu_fin;
-            if (!fils[i].fixe) refuse = 1;
-            if (fils[i].cpu_debut != fils[i].cpu) avant = 1;
-            if (fils[i].cpu_fin != fils[i].cpu_debut) migre = 1;
-        }
-        liste_cpus(p->cpus_demandes, sizeof p->cpus_demandes, dem, n < 1024 ? n : 1024);
-        liste_cpus(p->cpus_utilises, sizeof p->cpus_utilises, uti, n < 1024 ? n : 1024);
-        const char *st = "place et respecte";
-        if (refuse) st = "placement refuse par le systeme";
-        else if (migre) st = "migre pendant le test";
-        else if (avant) st = "migre avant le debut";
-        /* on garde le pire statut vu sur les passes */
-        if (!p->placement[0] || strcmp(p->placement, "place et respecte") == 0)
-            snprintf(p->placement, sizeof p->placement, "%s", st);
-    }
-    free(fils);
-    free(th);
-}
-
-int threads_test(const test_def *t, const contexte_t *c)
-{
-    return t->threads == 1 ? 1 : c->nb_cpus;
-}
-
-const int *cpus_test(const test_def *t, const contexte_t *c)
-{
-    return t->threads == 1 ? &c->cpu_un : c->cpus;
 }
 
 static void cpuinfo_champ(const char *cle, char *out, size_t n);

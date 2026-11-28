@@ -186,6 +186,21 @@ Les valeurs attendues sont identiques sur x86-64 et ARM64 (vérifié par compila
 
 Perte de performance : moyenne des 10 premières secondes contre les 10 dernières en Express ; première minute contre dernière minute en Standard.
 
+### PS Vita
+
+| Paramètre | Valeur |
+| --- | --- |
+| Compilation | VitaSDK (`arm-vita-eabi-gcc`) : armv7-a, Cortex-A9, NEON, flottants en registres, Thumb-2, `char` signé ; mêmes options que la référence (`-O2 -ffp-contract=off`, vectorisation automatique interdite pour le calcul pur) |
+| Fréquences | Fixées par SUBench au maximum : processeur 444 MHz, bus 222 MHz, GPU 222 MHz, crossbar GPU 166 MHz ; relues et notées dans `machine.cpu.gouverneur` |
+| Cœurs | 3 cœurs Cortex-A9 utilisables par les applications (le quatrième est réservé au système) ; placement par masque d'affinité, cœur courant déduit du masque |
+| Mémoire | Le tas de SUBench prend toute la mémoire libre au lancement moins 24 Mio (piles, fichiers) ; marge des contrôles de mémoire : 16 Mio (mesure exacte du tas libre) ; mode mémoire étendue (`ATTRIBUTE2=12`) |
+| Repos | Charge du processeur non lisible : pause fixe de 10 s, `repos_atteint` = `null` |
+| Capteurs | Température de la batterie (seul capteur ouvert aux applications), fréquence du processeur ; énergie non disponible |
+| Stockage | Dossier `ux0:data/SUBench` ; pas d'accès direct ni de vidage de cache ; synchronisation par `sceIoSync` ; tailles de fichier lues en 64 bits par le système (la newlib de la Vita a un `off_t` de 32 bits) |
+| Tests absents | OCR, vidéo, GPU ; tests dont la mémoire dépasse ce qui reste (voir « Mémoire » dans le protocole) |
+
+Les valeurs attendues ont été vérifiées sur un Cortex-A9 émulé (`qemu-arm -cpu cortex-a9`, même code compilé en armv7 + NEON, `char` signé) : calcul, crible, Gauss, texte, structure 80 Mio, ZIP, PDF, MP3, stockage et variantes NEON des accélérations donnent exactement les valeurs de la référence.
+
 ## 6. Écarts avec le cahier des charges
 
 - **Crible en mode Compteur :** la validation par table de référence est remplacée par un recomptage de 3 blocs tirés au sort avec un test de primalité indépendant (Miller-Rabin). Une table aurait dû grandir avec la vitesse des futures machines.
@@ -195,6 +210,8 @@ Perte de performance : moyenne des 10 premières secondes contre les 10 dernièr
 - **OCR :** pas de détection d'orientation (les pages sont droites, seulement inclinées), contrairement à `--rotate-pages` d'OCRmyPDF dans Numeriser. Les pages sont générées plutôt que fournies dans un pack, ce qui garantit des pages identiques et un texte de référence exact.
 - **Transferts GPU :** 256 Mio au lieu de 1 Gio, pour tenir dans les cartes de 1 Go comme la Radeon HD 7850.
 - **Vidéo sur la Vita :** non prévue (pas de VA-API).
+- **GPU sur la Vita :** pas de Vulkan ; un test équivalent en GXM est à écrire.
+- **Escalier des caches :** monte jusqu'à la plus grande taille que la mémoire libre permet (chaque taille garde sa charge) ; les tailles absentes sont signalées.
 - **Android (Termux) :** la charge du CPU n'est pas lisible (`/proc/stat` interdit aux applications) : pas d'attente du repos mais une pause fixe de 10 s, et `conditions.repos_atteint` vaut `null`. L'énergie vient de la batterie (tension × courant toutes les 0,5 s), seulement débranché, et elle compte l'appareil entier, écran compris. L'encodage matériel passe par MediaCodec. Si le système de fichiers accepte l'accès direct puis le refuse (EINVAL), les tests de stockage continuent à travers le cache et le signalent.
 - **`sto.checksum_disque`** est lancé avec les tests du quotidien, après `hash.sha256`, pour pouvoir dire si le goulot est le disque ou le CPU.
 

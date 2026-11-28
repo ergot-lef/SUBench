@@ -8,7 +8,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
-#define SUBENCH_VERSION   "0.5.1"
+#define SUBENCH_VERSION   "0.6.0"
 #define SUBENCH_FORMAT    "subench-1"
 #define SUBENCH_GRAINE    0x5355424E43480001ULL   /* « SUBNCH » + 1 : graine globale */
 
@@ -172,6 +172,12 @@ double sys_memoire_disponible(void);     /* octets, -1 si inconnue */
 int    sys_batterie_termux(double *temp_c, char *etat, size_t n);
 int    exiger_memoire(passe_t *d, double octets);   /* 0 = assez ; sinon test non disponible */
 int    sys_cpu_courant(void);
+void   sys_liberer_cpus(const int *cpus, int n);         /* le thread appelant peut aller partout */
+double sys_espace_libre(const char *dossier);           /* octets, -1 si inconnu */
+double sys_part_en_cache(const char *chemin, uint64_t taille); /* 0 à 1, -1 si inconnue */
+void   sys_vider_cache(const char *chemin);
+void   sys_synchro_dossier(const char *dossier);
+double sys_taille_fichier(const char *chemin);          /* octets (64 bits partout), -1 si absent */
 double sys_charge_cpu(double fenetre_s); /* charge moyenne en % sur la fenêtre */
 const char *sys_alimentation(void);     /* "secteur", "batterie", "inconnue" */
 void   sys_identite_json(FILE *f, const char *dossier); /* objet JSON "machine" */

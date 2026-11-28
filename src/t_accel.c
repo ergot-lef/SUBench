@@ -25,6 +25,9 @@
 #else
 #define EXT(x) "+" x
 #endif
+#elif defined(__arm__) && defined(__ARM_NEON)
+#define ARCH_ARM32 1                /* ARMv7 avec NEON (PS Vita) : pas d'instructions AES, SHA ni CRC */
+#include <arm_neon.h>
 #endif
 
 #define ACC_OCTETS  (256 * MIO)
@@ -204,6 +207,7 @@ __attribute__((target(EXT("aes")))) static void aes_arm(const uint8_t *src, uint
 #endif
 
 /* ================================================================ SHA-256 */
+#if defined(ARCH_X86) || defined(ARCH_ARM64)
 static const uint32_t K256[64] = {
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
     0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -295,6 +299,7 @@ static void sha_avec(sha_blocs_fn f, const uint8_t *d, size_t n, uint8_t out[32]
     s.n = n;
     sha256_fin(&s, out);
 }
+#endif
 
 /* ================================================================ CRC32C */
 static uint32_t crc32c_table[8][256];
@@ -406,6 +411,27 @@ static uint32_t vec_entier_neon(const uint32_t *a, const uint32_t *b)
 }
 #endif
 
+#ifdef ARCH_ARM32
+static uint32_t somme_u32x4(uint32x4_t v)
+{
+    uint32x2_t s = vadd_u32(vget_low_u32(v), vget_high_u32(v));
+    return vget_lane_u32(vpadd_u32(s, s), 0);
+}
+
+static uint32_t vec_entier_neon32(const uint32_t *a, const uint32_t *b)
+{
+    uint32x4_t acc0 = vdupq_n_u32(0), acc1 = vdupq_n_u32(0);
+    for (int r = 0; r < VEC_REPET; r++) {
+        uint32x4_t vr = vdupq_n_u32((uint32_t)r);
+        for (int i = 0; i < VEC_N; i += 8) {
+            acc0 = vmlaq_u32(vaddq_u32(acc0, vr), vld1q_u32(a + i), vld1q_u32(b + i));
+            acc1 = vmlaq_u32(vaddq_u32(acc1, vr), vld1q_u32(a + i + 4), vld1q_u32(b + i + 4));
+        }
+    }
+    return somme_u32x4(vaddq_u32(acc0, acc1));
+}
+#endif
+
 /* ================================================================ vectoriel à virgule */
 /* y[i] = y[i] × 0,5 + x[i], répété : converge vers 2·x[i] */
 __attribute__((noinline)) static double vec_virgule_ref(float *y, const float *x)
@@ -449,6 +475,19 @@ static double vec_virgule_neon(float *y, const float *x)
     float32x4_t m = vdupq_n_f32(0.5f);
     for (int r = 0; r < VF_REPET; r++)
         for (int i = 0; i < VF_N; i += 4) vst1q_f32(y + i, vfmaq_f32(vld1q_f32(x + i), vld1q_f32(y + i), m));
+    double s = 0;
+    for (int i = 0; i < VF_N; i++) s += y[i];
+    return s;
+}
+#endif
+
+#ifdef ARCH_ARM32
+/* Cortex-A9 : pas de FMA (VFPv3) ; VMLA arrondit le produit puis la somme, comme la référence */
+static double vec_virgule_neon32(float *y, const float *x)
+{
+    float32x4_t m = vdupq_n_f32(0.5f);
+    for (int r = 0; r < VF_REPET; r++)
+        for (int i = 0; i < VF_N; i += 4) vst1q_f32(y + i, vmlaq_f32(vld1q_f32(x + i), vld1q_f32(y + i), m));
     double s = 0;
     for (int i = 0; i < VF_N; i++) s += y[i];
     return s;
@@ -542,6 +581,20 @@ __attribute__((target(EXT("dotprod")))) static int32_t i8_dotprod(const uint8_t 
             acc1 = vdotq_s32(acc1, vreinterpretq_s8_u8(vld1q_u8(a + i + 16)), vld1q_s8(b + i + 16));
         }
     return vaddvq_s32(vaddq_s32(acc0, acc1));
+}
+#endif
+
+#ifdef ARCH_ARM32
+static int32_t i8_neon32(const uint8_t *a, const int8_t *b)
+{
+    int32x4_t acc = vdupq_n_s32(0);
+    for (int r = 0; r < I8_REPET; r++)
+        for (int i = 0; i < I8_N; i += 16) {
+            int8x16_t va = vreinterpretq_s8_u8(vld1q_u8(a + i)), vb = vld1q_s8(b + i);
+            acc = vpadalq_s16(acc, vmull_s8(vget_low_s8(va), vget_low_s8(vb)));
+            acc = vpadalq_s16(acc, vmull_s8(vget_high_s8(va), vget_high_s8(vb)));
+        }
+    return (int32_t)somme_u32x4(vreinterpretq_u32_s32(acc));
 }
 #endif
 
@@ -680,6 +733,9 @@ static void corps_var(int idx, void *arg)
 #ifdef ARCH_ARM64
         if (v->variante == 1) s = vec_entier_neon(x->va, x->vb);
 #endif
+#ifdef ARCH_ARM32
+        if (v->variante == 1) s = vec_entier_neon32(x->va, x->vb);
+#endif
         v->dt = maintenant() - t0;
         v->res = s;
         break;
@@ -696,6 +752,9 @@ static void corps_var(int idx, void *arg)
 #ifdef ARCH_ARM64
         if (v->variante == 1) s = vec_virgule_neon(x->fy, x->fx);
 #endif
+#ifdef ARCH_ARM32
+        if (v->variante == 1) s = vec_virgule_neon32(x->fy, x->fx);
+#endif
         v->dt = maintenant() - t0;
         v->res_f = s;
         break;
@@ -711,6 +770,9 @@ static void corps_var(int idx, void *arg)
 #ifdef ARCH_ARM64
         if (v->variante == 1) s = i8_neon(x->ia, x->ib);
         if (v->variante == 2) s = i8_dotprod(x->ia, x->ib);
+#endif
+#ifdef ARCH_ARM32
+        if (v->variante == 1) s = i8_neon32(x->ia, x->ib);
 #endif
         v->dt = maintenant() - t0;
         v->res = (uint32_t)s;
@@ -744,6 +806,12 @@ static int variantes(int test, const char *noms[4], int dispo[4])
     case 3: noms[1] = "NEON"; dispo[1] = 1; return 2;
     case 4: noms[1] = "NEON (FMA)"; dispo[1] = 1; return 2;
     case 5: noms[1] = "NEON"; dispo[1] = 1; noms[2] = "dotprod (SDOT)"; dispo[2] = CAP.dotprod; return 3;
+    }
+#elif defined(ARCH_ARM32)
+    switch (test) {
+    case 3: noms[1] = "NEON (ARMv7)"; dispo[1] = 1; return 2;
+    case 4: noms[1] = "NEON (ARMv7, sans FMA)"; dispo[1] = 1; return 2;
+    case 5: noms[1] = "NEON (ARMv7)"; dispo[1] = 1; return 2;
     }
 #endif
     (void)test;

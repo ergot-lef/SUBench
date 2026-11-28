@@ -7,6 +7,9 @@
 #include <math.h>
 #include <stdarg.h>
 #include <stdlib.h>
+#ifdef __vita__
+#include <malloc.h>
+#endif
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
@@ -35,7 +38,12 @@ void *alloc_alignee(size_t taille, size_t alignement)
     void *p = NULL;
     if (alignement < sizeof(void *))
         alignement = sizeof(void *);
+#ifdef __vita__
+    p = memalign(alignement, taille);               /* la newlib de la Vita n'a pas posix_memalign */
+    if (!p)
+#else
     if (posix_memalign(&p, alignement, taille) != 0)
+#endif
         return NULL;
     return p;
 }
@@ -49,11 +57,16 @@ int sb_repli_direct = 0;
 
 int retirer_direct(int fd)
 {
+#ifndef O_DIRECT
+    (void)fd;
+    return -1;
+#else
     int fl = fcntl(fd, F_GETFL);
     if (fl < 0 || !(fl & O_DIRECT)) return -1;
     if (fcntl(fd, F_SETFL, fl & ~O_DIRECT) != 0) return -1;
     sb_repli_direct = 1;
     return 0;
+#endif
 }
 
 int ecrire_tout(int fd, const void *buf, size_t n)
@@ -250,11 +263,21 @@ void passe_echec(passe_t *p, statut_t s, const char *fmt, ...)
  * entier quand la mémoire manque, sans laisser d'erreur). Marge : 512 Mio. */
 int exiger_memoire(passe_t *d, double octets)
 {
+    if (sizeof(void *) == 4 && octets > 2.5 * 1073741824.0) {      /* processeur 32 bits */
+        passe_echec(d, STATUT_NON_DISPONIBLE,
+                    "non disponible : %.0f Mio ne tiennent pas dans l'espace d'adressage d'un programme 32 bits",
+                    octets / 1048576.0);
+        return -1;
+    }
     double dispo = sys_memoire_disponible();
-    const double marge = 512.0 * 1024 * 1024;
+#ifdef __vita__
+    const double marge = 16.0 * 1024 * 1024;     /* mémoire libre du tas de SUBench, mesurée exactement */
+#else
+    const double marge = 512.0 * 1024 * 1024;    /* le système et les autres programmes en veulent aussi */
+#endif
     if (dispo < 0 || octets + marge <= dispo) return 0;
     passe_echec(d, STATUT_NON_DISPONIBLE,
-                "non disponible : memoire insuffisante (%.2f Gio necessaires + 0,5 Gio de marge, %.2f Gio disponibles)",
-                octets / 1073741824.0, dispo / 1073741824.0);
+                "non disponible : memoire insuffisante (%.0f Mio necessaires + %.0f Mio de marge, %.0f Mio disponibles)",
+                octets / 1048576.0, marge / 1048576.0, dispo / 1048576.0);
     return -1;
 }

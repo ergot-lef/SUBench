@@ -11,6 +11,10 @@
 #include <time.h>
 #include <unistd.h>
 
+#ifdef __vita__
+#include "vita/vita.h"
+#endif
+
 extern const test_def TEST_CHECKSUM_DISQUE;
 int ecrire_html(const char *chemin_json, const char *chemin_html);
 
@@ -113,8 +117,24 @@ static void pause_thermique(double temp_depart)
     printf("  Reprise a %.0f C apres %.0f s.\n", c.temp_c, maintenant() - t0);
 }
 
+static int principal(int argc, char **argv);
+
 int main(int argc, char **argv)
 {
+#ifdef __vita__
+    /* PS Vita : pas de terminal ni d'arguments ; écran, manette et dossier ux0:data/SUBench */
+    vita_demarrer();
+    int r = principal(0, argv);
+    vita_attendre_fin();
+    return r;
+#else
+    return principal(argc, argv);
+#endif
+}
+
+static int principal(int argc, char **argv)
+{
+#ifndef __vita__
     /* Tesseract utilise OpenMP, qui lit ses réglages au chargement de la bibliothèque,
      * avant main() : on relance donc le programme une fois avec les bons réglages.
      * Un moteur OCR = un thread ; le parallélisme est géré par SUBench (ocr.nt). */
@@ -126,13 +146,19 @@ int main(int argc, char **argv)
         setenv("SVT_LOG", "1", 1);           /* SVT-AV1 : seulement les erreurs */
         execv("/proc/self/exe", argv);       /* en cas d'échec, on continue tel quel */
     }
+#endif
     setenv("TZ", "UTC0", 1);         /* dates du ZIP identiques partout */
     tzset();
     setvbuf(stdout, NULL, _IOLBF, 0);
 
     const char *profil_txt = NULL, *filtre = NULL, *sortie = "subench-resultats";
     char dossier[1024];
+#ifdef __vita__
+    snprintf(dossier, sizeof dossier, "%s", VITA_DOSSIER);
+    sortie = VITA_RESULTATS;
+#else
     if (!getcwd(dossier, sizeof dossier)) snprintf(dossier, sizeof dossier, ".");
+#endif
     int oui = 0, liste = 0, cpu_choisi = -1;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--profil") && i + 1 < argc) profil_txt = argv[++i];
@@ -186,6 +212,11 @@ int main(int argc, char **argv)
     } else if (filtre) {
         profil = PROFIL_STANDARD;
     } else {
+#ifdef __vita__
+        profil = vita_menu();
+        if (!profil) return 0;
+        oui = 1;
+#else
         printf("\nChoisis un profil :\n"
                "  1. Express  (environ 5 min sur le PC de reference)\n"
                "  2. Standard (30 a 45 min)\n"
@@ -204,6 +235,7 @@ int main(int argc, char **argv)
             lister(fam, nf);
             return 0;
         } else return 0;
+#endif
     }
     const char *nom_profil = filtre ? "selection"
                              : profil == PROFIL_EXPRESS ? "express"

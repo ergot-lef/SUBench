@@ -53,7 +53,7 @@ static void corps_hash(int idx, void *arg)
     } else if (a->algo == 1) {
         uint32_t c = crc32_maj(0, a->h->buf, HASH_OCTETS);
         a->dt = maintenant() - t0;
-        snprintf(a->res, sizeof a->res, "%08x", c);
+        snprintf(a->res, sizeof a->res, "%08x", (unsigned)c);
     } else {
         uint64_t x = xxh64(a->h->buf, HASH_OCTETS, 0);
         a->dt = maintenant() - t0;

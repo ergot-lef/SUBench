@@ -1,0 +1,111 @@
+# SUBench — compilation pour la PS Vita (homebrew, fichier .vpk à installer avec VitaShell).
+#   make -f Makefile.vita        → build-vita/SUBench.vpk
+# Il faut VitaSDK (https://vitasdk.org) : arm-vita-eabi-gcc et les outils vita-* dans le PATH,
+# ou la variable VITASDK. Même code que la version Linux ; seule la couche système change
+# (src/vita/). Pas d'OCR, de vidéo ni de Vulkan sur la Vita : ces tests sont « non disponibles ».
+
+ifdef VITASDK
+  export PATH := $(VITASDK)/bin:$(PATH)
+endif
+CC      := arm-vita-eabi-gcc
+HOSTCC  ?= cc
+B       := build-vita
+
+TITRE    := SUBench
+TITLE_ID := SUBN00001
+VERSION_VPK := 00.60
+
+# Même règle que la version Linux : -O2, pas de contraction FMA ; Cortex-A9 + NEON (VitaSDK)
+OPTIONS  := -O2 -std=c11 -ffp-contract=off
+SANS_VECTO := -fno-tree-vectorize
+CFLAGS   := $(OPTIONS) -D_GNU_SOURCE -Wall -Wextra -Wno-unused-parameter -I$(B) -Isrc
+DEF_OPTIONS := -DSUBENCH_CFLAGS='"$(OPTIONS) ; calcul : $(SANS_VECTO) ; PS Vita (arm-vita-eabi, Cortex-A9, NEON) ; OCR, video et Vulkan absents"'
+
+SRC := src/main.c src/runner.c src/util.c src/hash.c src/json.c src/sys_commun.c src/report.c src/topologie.c \
+       src/t_mem.c src/t_stockage.c src/t_quotidien.c src/t_endurance.c src/t_smt.c src/t_documents.c src/t_gpu.c \
+       src/t_accel.c src/t_cpu.c src/t_ocr.c src/t_video.c \
+       src/vita/sys_vita.c src/vita/vita_ecran.c src/vita/vita_tas.c
+MINIZ := third_party/miniz/miniz.c third_party/miniz/miniz_tdef.c third_party/miniz/miniz_tinfl.c \
+         third_party/miniz/miniz_zip.c
+SHINE := $(wildcard third_party/shine/*.c)
+OBJ := $(SRC:src/%.c=$(B)/%.o) $(B)/police8x8.o \
+       $(MINIZ:third_party/miniz/%.c=$(B)/miniz_%.o) $(SHINE:third_party/shine/%.c=$(B)/shine_%.o)
+
+LIBS := -lm -Wl,--whole-archive -lpthread -Wl,--no-whole-archive -lc \
+        -lScePower_stub -lSceCtrl_stub -lSceDisplay_stub -lSceRtc_stub -lSceSysmem_stub \
+        -lSceKernelThreadMgr_stub -lSceKernelModulemgr_stub -lSceIofilemgr_stub -lSceProcessmgr_stub \
+        -lSceLibKernel_stub -lSceNet_stub -lSceNetCtl_stub -lSceSysmodule_stub
+
+$(B)/$(TITRE).vpk: $(B)/eboot.bin $(B)/param.sfo $(B)/icon0.png
+	vita-pack-vpk -s $(B)/param.sfo -b $(B)/eboot.bin -a $(B)/icon0.png=sce_sys/icon0.png $@
+	@echo "SUBench pour PS Vita : $@"
+
+$(B)/eboot.bin: $(B)/subench.velf
+	vita-make-fself -s $< $@
+
+$(B)/subench.velf: $(B)/subench.elf
+	vita-elf-create $< $@
+
+$(B)/subench.elf: $(OBJ)
+	$(CC) -Wl,-q -o $@ $(OBJ) $(LIBS)
+
+# ATTRIBUTE2=12 : mémoire étendue (environ 100 Mio de plus pour l'application)
+$(B)/param.sfo: | $(B)
+	vita-mksfoex -s TITLE_ID=$(TITLE_ID) -s APP_VER=$(VERSION_VPK) -d ATTRIBUTE2=12 "$(TITRE)" $@
+
+$(B)/icon0.png: data/vita/icon0.png | $(B)
+	cp $< $@
+
+$(B):
+	mkdir -p $(B)/vita
+
+$(B)/bin2c: tools/bin2c.c | $(B)
+	$(HOSTCC) -O2 -o $@ $<
+
+$(B)/viewer_html.h: web/rapport.html $(B)/bin2c
+	$(B)/bin2c $< subench_viewer_html > $@
+
+$(B)/calcul_spv.h: shaders/calcul.spv $(B)/bin2c
+	$(B)/bin2c $< subench_calcul_spv > $@
+
+$(B)/police_ttf.h: data/DejaVuSerif.ttf $(B)/bin2c
+	$(B)/bin2c $< subench_police_ttf > $@
+
+$(B)/report.o: src/report.c $(B)/viewer_html.h src/subench.h | $(B)
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+$(B)/main.o: src/main.c src/subench.h src/runner.h src/vita/vita.h | $(B)
+	$(CC) $(CFLAGS) $(DEF_OPTIONS) -c -o $@ $<
+
+$(B)/t_gpu.o: src/t_gpu.c src/subench.h $(B)/calcul_spv.h | $(B)
+	$(CC) $(CFLAGS) -Ithird_party/vulkan -Wno-missing-field-initializers -c -o $@ $<
+
+$(B)/t_ocr.o: src/t_ocr.c src/subench.h $(B)/police_ttf.h | $(B)
+	$(CC) $(CFLAGS) -Wno-unused-function -c -o $@ $<
+
+$(B)/t_video.o: src/t_video.c src/subench.h | $(B)
+	$(CC) $(CFLAGS) -Wno-unused-function -c -o $@ $<
+
+$(B)/t_documents.o: src/t_documents.c src/subench.h src/references.h | $(B)
+	$(CC) $(CFLAGS) -Wno-missing-field-initializers -Wno-sign-compare -c -o $@ $<
+
+# Calcul pur et références des accélérations : vectorisation automatique interdite
+$(B)/t_cpu.o $(B)/t_accel.o: $(B)/%.o: src/%.c src/subench.h src/references.h | $(B)
+	$(CC) $(CFLAGS) $(SANS_VECTO) -c -o $@ $<
+
+$(B)/%.o: src/%.c src/subench.h | $(B)
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+$(B)/police8x8.o: third_party/vita/police8x8.c | $(B)
+	$(CC) -O2 -c -o $@ $<
+
+$(B)/miniz_%.o: third_party/miniz/%.c | $(B)
+	$(CC) -O2 -std=c11 -D_GNU_SOURCE -w -c -o $@ $<
+
+$(B)/shine_%.o: third_party/shine/%.c | $(B)
+	$(CC) -O2 -std=c11 -ffp-contract=off -w -c -o $@ $<
+
+clean:
+	rm -rf $(B)
+
+.PHONY: clean

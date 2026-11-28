@@ -75,6 +75,7 @@ void image_photo(rng_t *r, uint8_t *px, int l, int h)
 static int setup_pdf(const test_def *t, contexte_t *c, void **etat, passe_t *d)
 {
     (void)t; (void)c;
+    if (exiger_memoire(d, 192.0 * MIO) != 0) return -1;      /* 50 photos + PDF */
     pdf_t *s = calloc(1, sizeof *s);
     rng_t r;
     rng_init(&r, SUBENCH_GRAINE ^ 0x9DF);
@@ -241,6 +242,7 @@ typedef struct { int16_t *pcm; } audio_t;
 static int setup_audio(const test_def *t, contexte_t *c, void **etat, passe_t *d)
 {
     (void)t; (void)c;
+    if (exiger_memoire(d, 120.0 * MIO) != 0) return -1;      /* signal de 10 min + MP3 */
     audio_t *a = calloc(1, sizeof *a);
     a->pcm = malloc(AUDIO_TRAMES * 2 * sizeof(int16_t));
     if (!a->pcm) {

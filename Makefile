@@ -21,7 +21,7 @@ endif
 # contraction FMA interdite pour des calculs à virgule reproductibles.
 OPTIONS  := -O2 -std=c11 -ffp-contract=off
 CFLAGS   ?=
-CFLAGS   += $(OPTIONS) -D_GNU_SOURCE -pthread -Wall -Wextra -Ibuild -Isrc
+CFLAGS   += $(OPTIONS) -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 -pthread -Wall -Wextra -Ibuild -Isrc
 LDFLAGS  += -pthread -lm
 
 # Module OCR : Tesseract + Leptonica, détectés par pkg-config
@@ -44,7 +44,7 @@ else
   VIDEO_ETAT   := module video : absent (installer les bibliotheques FFmpeg pour activer ce module)
 endif
 
-SRC := src/main.c src/runner.c src/util.c src/hash.c src/json.c src/sys_linux.c src/report.c src/topologie.c \
+SRC := src/main.c src/runner.c src/util.c src/hash.c src/json.c src/sys_linux.c src/sys_commun.c src/report.c src/topologie.c \
        src/t_mem.c src/t_stockage.c src/t_quotidien.c src/t_endurance.c src/t_smt.c src/t_documents.c src/t_gpu.c src/t_accel.c
 MINIZ := third_party/miniz/miniz.c third_party/miniz/miniz_tdef.c third_party/miniz/miniz_tinfl.c \
          third_party/miniz/miniz_zip.c

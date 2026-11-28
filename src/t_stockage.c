@@ -10,9 +10,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/mman.h>
 #include <sys/stat.h>
-#include <sys/statvfs.h>
 #include <unistd.h>
 #include <stdio.h>
 
@@ -68,14 +66,6 @@ static int bloc_conforme(const uint8_t *lu, uint64_t b)
     return tampon == b && memcmp(lu + 8, pool + (b % POOL_BLOCS) * BLOC + 8, BLOC - 8) == 0;
 }
 
-/* syncfs n'existe dans la libc d'Android qu'à partir de l'API 28 : appel système direct sinon. */
-#if defined(__ANDROID__) && __ANDROID_API__ < 28
-#include <sys/syscall.h>
-static int sb_syncfs(int fd) { return (int)syscall(__NR_syncfs, fd); }
-#else
-#define sb_syncfs syncfs
-#endif
-
 static int pwrite_direct(int fd, const void *b, size_t n, off_t pos)
 {
     ssize_t w = pwrite(fd, b, n, pos);
@@ -90,8 +80,14 @@ static int pread_direct(int fd, void *b, size_t n, off_t pos)
     return r == (ssize_t)n ? 0 : -1;
 }
 
+#ifndef O_DIRECT
+#define O_DIRECT 0                                /* système sans accès direct (PS Vita) */
+#endif
+
 static int ouvrir(const char *chemin, int flags, int *direct)
 {
+    *direct = 0;
+    if (O_DIRECT == 0) return open(chemin, flags, 0644);
     int fd = open(chemin, flags | O_DIRECT, 0644);
     if (fd >= 0) {
         *direct = 1;
@@ -101,43 +97,9 @@ static int ouvrir(const char *chemin, int flags, int *direct)
     return open(chemin, flags, 0644);
 }
 
-static double espace_libre(const char *dossier)
-{
-    struct statvfs sv;
-    if (statvfs(dossier, &sv) != 0) return -1;
-    return (double)sv.f_bavail * (double)sv.f_frsize;
-}
-
-/* Part du fichier présente dans le cache du système (0 à 1), -1 si inconnue. */
-static double part_en_cache(const char *chemin, uint64_t taille)
-{
-    int fd = open(chemin, O_RDONLY);
-    if (fd < 0) return -1;
-    void *m = mmap(NULL, taille, PROT_READ, MAP_SHARED, fd, 0);
-    close(fd);
-    if (m == MAP_FAILED) return -1;
-    long page = sysconf(_SC_PAGESIZE);
-    size_t n = (taille + (uint64_t)page - 1) / (uint64_t)page;
-    unsigned char *v = malloc(n);
-    double res = -1;
-    if (v && mincore(m, taille, v) == 0) {
-        size_t k = 0;
-        for (size_t i = 0; i < n; i++) k += v[i] & 1;
-        res = (double)k / (double)n;
-    }
-    free(v);
-    munmap(m, taille);
-    return res;
-}
-
-static void vider_cache(const char *chemin)
-{
-    int fd = open(chemin, O_RDONLY);
-    if (fd < 0) return;
-    fdatasync(fd);
-    posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
-    close(fd);
-}
+#define espace_libre sys_espace_libre
+#define part_en_cache sys_part_en_cache
+#define vider_cache sys_vider_cache
 
 static void info_alignement(passe_t *p, int fd)
 {
@@ -214,8 +176,7 @@ static int verifier_espace(const char *dossier, double besoin, passe_t *d)
 
 static int fichier_seq_pret(void)
 {
-    struct stat st;
-    return chemin_seq[0] && stat(chemin_seq, &st) == 0 && (uint64_t)st.st_size == SEQ_OCTETS;
+    return chemin_seq[0] && sys_taille_fichier(chemin_seq) == (double)SEQ_OCTETS;
 }
 
 static int setup_seq(const test_def *t, contexte_t *c, void **etat, passe_t *d)
@@ -248,8 +209,7 @@ static void run_seq_ecriture(const test_def *t, contexte_t *c, void *etat, passe
     metrique(p, "debit_soumis", "Debit d'ecriture soumis au systeme", "Mo/s", 1, SEQ_OCTETS / t_ecr / 1e6);
     metrique(p, "temps_vidage", "Temps de vidage final (fsync)", "s", 0, t_sync);
     metrique(p, "temps", "Temps total", "s", 0, t_ecr + t_sync);
-    struct stat st;
-    p->valide = stat(chemin_seq, &st) == 0 && (uint64_t)st.st_size == SEQ_OCTETS;
+    p->valide = sys_taille_fichier(chemin_seq) == (double)SEQ_OCTETS;
     snprintf(p->validation, sizeof p->validation,
              "%s : %llu octets ecrits et synchronises ; contenu verifie par le test de lecture",
              p->valide ? "conforme" : "NON CONFORME", (unsigned long long)SEQ_OCTETS);
@@ -400,7 +360,6 @@ static void run_petits(const test_def *t, contexte_t *c, void *etat, passe_t *p)
         contenu_petit(i, contenus + (size_t)i * PETITS_TAILLE);
         s->empreintes[i] = xxh64(contenus + (size_t)i * PETITS_TAILLE, PETITS_TAILLE, 0);
     }
-    int dfd = open(dossier_petits, O_RDONLY | O_DIRECTORY);
 
     double t0 = maintenant();
     for (int i = 0; i < PETITS_NB; i++) {
@@ -410,12 +369,11 @@ static void run_petits(const test_def *t, contexte_t *c, void *etat, passe_t *p)
             passe_echec(p, STATUT_ECHEC, "echec : ecriture du fichier %d impossible (%s)", i, strerror(errno));
             if (fd >= 0) close(fd);
             free(contenus);
-            close(dfd);
             return;
         }
         close(fd);
     }
-    sb_syncfs(dfd);
+    sys_synchro_dossier(dossier_petits);
     double t_creation = maintenant() - t0;
 
     for (int i = 0; i < PETITS_NB; i++) {        /* cache vidé hors mesure */
@@ -430,7 +388,6 @@ static void run_petits(const test_def *t, contexte_t *c, void *etat, passe_t *p)
             passe_echec(p, STATUT_ECHEC, "echec : lecture du fichier %d impossible", i);
             if (fd >= 0) close(fd);
             free(contenus);
-            close(dfd);
             return;
         }
         close(fd);
@@ -442,9 +399,8 @@ static void run_petits(const test_def *t, contexte_t *c, void *etat, passe_t *p)
         snprintf(ch, sizeof ch, "%s/f%05d.bin", dossier_petits, i);
         unlink(ch);
     }
-    sb_syncfs(dfd);
+    sys_synchro_dossier(dossier_petits);
     double t_suppr = maintenant() - t0;
-    close(dfd);
     rmdir(dossier_petits);
 
     int ok = 1;

@@ -26,10 +26,18 @@ typedef struct {
 
 static int setup_escalier(const test_def *t, contexte_t *c, void **etat, passe_t *d)
 {
-    if (exiger_memoire(d, ESC_MAX * 1.1) != 0) return -1;
     (void)t; (void)c;
     esc_t *e = calloc(1, sizeof *e);
+    /* Courbe : on monte aussi haut que la mémoire libre le permet (chaque taille garde la même
+     * charge) ; les tailles trop grandes sont signalées, jamais réduites. */
+    double dispo = sys_memoire_disponible();
+#ifdef __vita__
+    const double marge = 16.0 * MIO;
+#else
+    const double marge = 512.0 * MIO;
+#endif
     for (size_t taille = ESC_MAX; taille >= ESC_MIN; taille /= 2) {
+        if (dispo >= 0 && (double)taille * 1.07 + marge > dispo) continue;
         e->zone = alloc_alignee(taille, 2 * MIO);
         e->ordre = malloc(sizeof(uint32_t) * (taille / ESC_NOEUD));
         if (e->zone && e->ordre) {

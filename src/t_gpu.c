@@ -7,7 +7,9 @@
 #include "vulkan/vulkan_core.h"   /* fourni dans third_party/vulkan */
 #include "calcul_spv.h"
 
+#ifndef __vita__
 #include <dlfcn.h>
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -75,6 +77,11 @@ static int gpu_ouvrir(void)
 {
     if (G.pret) return G.pret;
     G.pret = -1;
+#ifdef __vita__
+    snprintf(G.raison, sizeof G.raison, "non disponible : pas de Vulkan sur la PS Vita (GPU PowerVR SGX543MP4+, "
+             "interface GXM ; test GXM prevu plus tard)");
+    return -1;
+#else
     G.lib = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
     if (!G.lib) G.lib = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
     if (!G.lib) {
@@ -82,6 +89,7 @@ static int gpu_ouvrir(void)
         return -1;
     }
     vkGetInstanceProcAddr = (PFN_vkGetInstanceProcAddr)dlsym(G.lib, "vkGetInstanceProcAddr");
+#endif
 #define I(n) n = (PFN_##n)vkGetInstanceProcAddr(G.inst, #n)
     I(vkCreateInstance);
     VkApplicationInfo app = {.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName = "SUBench",

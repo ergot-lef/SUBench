@@ -12,7 +12,7 @@ SUBench mesure ce qu'une machine fait vraiment, **en secondes, en Go/s et en jou
 - **3 passes** par test, médiane mise en avant, alerte claire si les passes diffèrent de plus de 5 %.
 - **Léger** : un exécutable de quelques centaines de Ko, sans installation, écrit en C.
 
-## État : phases 1 à 4 (Linux, Android)
+## État : phases 1 à 5 (Linux, Android, PS Vita)
 
 | Famille | Tests |
 | --- | --- |
@@ -26,7 +26,7 @@ SUBench mesure ce qu'une machine fait vraiment, **en secondes, en Go/s et en jou
 | Vidéo | H.264, H.265 et AV1 en logiciel (x264, x265, SVT-AV1) et en matériel (VA-API, MediaCodec sous Android), avec PSNR |
 | Endurance | CPU et GPU à pleine charge, courbe seconde par seconde (throttle) ; SSD dans un profil séparé |
 
-Les tests de calcul et de mémoire tournent sur **1 cœur** et sur **tous les cœurs**. Prévu ensuite : la PS Vita (phase 5), puis Windows.
+Les tests de calcul et de mémoire tournent sur **1 cœur** et sur **tous les cœurs**. Prévu ensuite : Windows, et le test GPU sur la Vita (interface GXM).
 
 ## Compiler et lancer
 
@@ -56,6 +56,20 @@ make
 ```
 
 Laisser le téléphone sur la table, écran allumé, pendant le test (`termux-wake-lock` évite la mise en veille). Pour mesurer l'énergie, le débrancher : la mesure vient de la batterie. Particularités : pas d'attente du repos (Android cache la charge du CPU), encodage matériel par MediaCodec, GPU par le Vulkan du téléphone. Garder Termux au premier plan : en arrière-plan, Android retire des cœurs au programme (« placement refusé » dans les résultats). Les tests « 1 cœur » prennent le cœur le plus rapide qu'Android autorise. Un test qui demande plus de mémoire que le téléphone n'en a de libre est marqué « non disponible » (les empreintes en mémoire demandent 3,8 Gio). Facultatif : installer l'appli **Termux:API** (F-Droid) et `pkg install termux-api` pour noter l'état et la température de la batterie au début et à la fin, puisqu'Android ferme ces capteurs aux applications.
+
+### Sur PS Vita
+
+Il faut une Vita modifiée (HENkaku / Ensō) avec VitaShell.
+
+1. Récupérer `SUBench.vpk` dans les [versions publiées](https://github.com/ergot-lef/SUBench/releases).
+2. Le copier sur la Vita (VitaShell, USB ou FTP) et l'installer depuis VitaShell.
+3. Lancer SUBench depuis l'écran d'accueil, choisir le profil à la manette : ✕ Express, □ Standard, △ Complet, ○ Quitter.
+
+SUBench règle la console au maximum (processeur 444 MHz, bus 222 MHz, GPU 222 MHz) et le note dans le rapport. Les fichiers de test, le journal et les résultats vont dans `ux0:data/SUBench/` : copier `subench-resultats/` sur le PC pour ouvrir le rapport HTML ou glisser le JSON dans un autre rapport.
+
+Ce que la Vita ne fait pas : OCR, vidéo et test GPU (pas de Tesseract, FFmpeg ni Vulkan : « non disponible ») ; les tests qui demandent plus de mémoire que la console n'en a (empreintes sur 3,8 Gio, débit RAM sur 1 Gio, ZIP, AES/SHA/CRC sur 256 Mio) sont « non disponibles », jamais allégés. L'escalier des caches monte aussi haut que la mémoire le permet. Le stockage dépend de la carte (SD2Vita ou carte Sony) : écrire 3,8 Go prend plusieurs minutes, 24 Go en Standard.
+
+Compiler soi-même : installer [VitaSDK](https://vitasdk.org), puis `make -f Makefile.vita` (donne `build-vita/SUBench.vpk`).
 
 Sans option, un menu propose les profils :
 

@@ -2,3 +2,4 @@ build/
 subench
 subench-resultats/
 *.o
+build-vita/
