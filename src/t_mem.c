@@ -26,6 +26,7 @@ typedef struct {
 
 static int setup_escalier(const test_def *t, contexte_t *c, void **etat, passe_t *d)
 {
+    if (exiger_memoire(d, ESC_MAX * 1.1) != 0) return -1;
     (void)t; (void)c;
     esc_t *e = calloc(1, sizeof *e);
     for (size_t taille = ESC_MAX; taille >= ESC_MIN; taille /= 2) {
@@ -161,6 +162,7 @@ typedef struct { uint64_t *a; uint64_t res; double dt; } s80_t;
 
 static int setup_s80(const test_def *t, contexte_t *c, void **etat, passe_t *d)
 {
+    if (exiger_memoire(d, S80_MOTS * 8.0) != 0) return -1;
     (void)t; (void)c;
     s80_t *s = calloc(1, sizeof *s);
     s->a = alloc_alignee(S80_MOTS * 8, 2 * MIO);
@@ -262,6 +264,7 @@ static void corps_ram(int idx, void *arg)
 
 static int setup_ram(const test_def *t, contexte_t *c, void **etat, passe_t *d)
 {
+    if (exiger_memoire(d, (double)RAM_OCTETS) != 0) return -1;
     ram_t *r = calloc(1, sizeof *r);
     r->a = alloc_alignee(RAM_OCTETS, 2 * MIO);
     if (!r->a) {

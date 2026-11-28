@@ -106,9 +106,27 @@ select { font: inherit; padding: 4px 6px; border-radius: 6px; border: 1px solid 
 
   function lire(fs) {
     const l = [...fs].map((f) => f.text().then((t) => {
-      try { ajouter(JSON.parse(t), f.name); } catch (err) { alert(`${f.name} : JSON illisible (${err.message})`); }
+      try { ajouter(JSON.parse(t), f.name); } catch (err) {
+        const d = reparer(t);
+        if (d) ajouter(d, f.name); else alert(`${f.name} : JSON illisible (${err.message})`);
+      }
     }));
     Promise.all(l).then(dessiner);
+  }
+
+  /* Fichier coupé (programme tué pendant un test) : on garde les tests terminés. */
+  function reparer(t) {
+    let fin = t.length;
+    for (let essai = 0; essai < 200; essai++) {
+      const k = t.lastIndexOf("\n}", fin - 1);
+      if (k < 0) return null;
+      try {
+        const d = JSON.parse(t.slice(0, k + 2) + "\n],\n\"duree_totale_s\": null\n}");
+        if (d && d.format === "subench-1" && Array.isArray(d.tests)) { d.incomplet = true; return d; }
+      } catch (e) { /* essayer la fin de test précédente */ }
+      fin = k;
+    }
+    return null;
   }
 
   function principale(t) { return (t.metriques || []).find((m) => m.principale) || (t.metriques || [])[0]; }
@@ -264,13 +282,14 @@ select { font: inherit; padding: 4px 6px; border-radius: 6px; border: 1px solid 
     h += ligneM("RAM", (r) => { const b = r.machine.ram.barrettes_detail || []; const occ = b.filter((x) => x.taille_mio > 0);
       return `${go(r.machine.ram.totale_octets)}` + (occ.length ? "<br>" + occ.map((x) => `${esc(x.emplacement)} : ${nf(x.taille_mio / 1024, 0)} Gio ${esc(x.type)} ${x.vitesse_configuree_mts || x.vitesse_mts} MT/s ${esc(x.fabricant)} ${esc(x.reference)}`).join("<br>") + (b.length > occ.length ? `<br><span class="petit">${b.length - occ.length} emplacement(s) vide(s)</span>` : "") : ` <span class="petit">— barrettes : ${esc(r.machine.ram.barrettes)}</span>`); });
     h += ligneM("Système", (r) => `${esc(r.machine.os)} — noyau ${esc(r.machine.noyau)} (${esc(r.machine.architecture)})`);
-    h += ligneM("Stockage testé", (r) => { const s = r.machine.stockage; return `${esc(s.modele || s.disque || "—")} — ${esc(s.systeme_fichiers)}${s.lien_pcie_actuel ? " — lien " + esc(s.lien_pcie_actuel) + (s.lien_pcie_max ? " (max " + esc(s.lien_pcie_max) + ")" : "") : ""}`; });
+    h += ligneM("Stockage testé", (r) => { const s = r.machine.stockage; return `${esc(s.modele || s.disque || "—")} — ${esc(s.systeme_fichiers)}${s.lien_pcie_actuel ? " — lien " + esc(s.lien_pcie_actuel) + (s.lien_pcie_max ? " (max " + esc(s.lien_pcie_max) + ")" : "") : ""}${s.lien_sata_actuel ? " — lien SATA " + esc(s.lien_sata_actuel) + (s.lien_sata_max ? " (contrôleur " + esc(s.lien_sata_max) + ")" : "") : ""}`; });
     h += ligneM("GPU", (r) => { const t = r.tests.find((x) => x.id === "gpu.calcul" && x.infos && x.infos.gpu);
       return (t ? `${esc(t.infos.gpu)}<br>` : "") + ((r.machine.gpu || []).map((g) => `${esc(g.vendeur)}:${esc(g.peripherique)} (${esc(g.pilote)})${g.lien_pcie_actuel ? " — lien " + esc(g.lien_pcie_actuel) + (g.lien_pcie_max ? " (max " + esc(g.lien_pcie_max) + ")" : "") : ""}`).join("<br>") || "—"); });
-    h += ligneM("Conditions", (r) => `${r.conditions.repos_atteint === null ? "repos non mesurable (charge CPU illisible)" : r.conditions.repos_atteint ? "repos atteint" : "<b style='color:var(--mal)'>repos non atteint</b>"}, ${esc(r.conditions.alimentation)}, départ ${r.conditions.temperature_depart_c > 0 ? nf(r.conditions.temperature_depart_c, 0) + " °C" : "temp. inconnue"}`);
+    h += ligneM("Conditions", (r) => `${r.conditions.repos_atteint === null ? "repos non mesurable (charge CPU illisible)" : r.conditions.repos_atteint ? "repos atteint" : "<b style='color:var(--mal)'>repos non atteint</b>"}, ${esc(r.conditions.alimentation)}, départ ${r.conditions.temperature_depart_c > 0 ? nf(r.conditions.temperature_depart_c, 0) + " °C" : "temp. inconnue"}${r.conditions.temperature_batterie_depart_c != null ? `, batterie ${nf(r.conditions.temperature_batterie_depart_c, 1)} °C${r.temperature_batterie_fin_c != null ? " → " + nf(r.temperature_batterie_fin_c, 1) + " °C" : ""}` : ""}${r.conditions.memoire_disponible_octets > 0 ? `, ${nf(r.conditions.memoire_disponible_octets / 1073741824, 1)} Gio de RAM libre` : ""}`);
     h += ligneM("Énergie", (r) => esc(r.conditions.energie));
     h += ligneM("Compilation", (r) => `${esc(r.compilation.compilateur)}<br>${esc(r.compilation.options)}`);
-    h += ligneM("Durée totale", (r) => `${nf(r.duree_totale_s / 60, 1)} min`);
+    h += ligneM("Tests sur 1 cœur", (r) => r.conditions.cpu_un_coeur_choix ? esc(r.conditions.cpu_un_coeur_choix) : `CPU ${esc(r.conditions.cpu_un_coeur)}`);
+    h += ligneM("Durée totale", (r) => r.incomplet ? `<b style='color:var(--mal)'>interrompu</b> : ${r.tests.length} test(s) enregistré(s) avant l'arrêt du programme` : `${nf(r.duree_totale_s / 60, 1)} min`);
     h += "</table></div>";
 
     const familles = [];

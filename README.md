@@ -57,7 +57,7 @@ make
 ./subench
 ```
 
-Leave the phone on a table with the screen on during the run (`termux-wake-lock` prevents sleep). Unplug it to measure energy: the reading comes from the battery. Differences: no idle wait (Android hides CPU load), hardware encoding through MediaCodec, GPU through the phone's Vulkan driver.
+Leave the phone on a table with the screen on during the run (`termux-wake-lock` prevents sleep). Unplug it to measure energy: the reading comes from the battery. Differences: no idle wait (Android hides CPU load), hardware encoding through MediaCodec, GPU through the phone's Vulkan driver. Keep Termux in the foreground: in the background Android takes cores away from the program ("placement refuse" in the results). Single-core tests use the fastest core Android allows. A test that needs more memory than the phone has free is marked "non disponible" (in-memory hashes need 3.8 GiB). Optional: install the **Termux:API** app (F-Droid) and `pkg install termux-api` to record battery state and temperature at the start and end, since Android closes those sensors to apps.
 
 Without options, a menu offers the profiles:
 

@@ -52,7 +52,8 @@ Graine globale : `SUBENCH_GRAINE = 0x5355424E43480001`. Chaque usage la combine 
 | Endurance CPU | 60 s en Express et avec `--test`, 300 s en Standard, 600 s en Complet |
 | Endurance GPU | 300 s en Complet, 60 s avec `--test` |
 | Profils | Express ⊂ Standard ⊂ Complet ; « endurance-ssd » est un profil séparé, jamais lancé par défaut |
-| Test « 1 cœur » | Premier CPU utilisable, ou celui donné par `--cpu` |
+| Test « 1 cœur » | Le cœur le plus rapide que le système laisse utiliser : classement par capacité déclarée par le noyau (`cpu_capacity`), puis fréquence maximale, puis numéro ; chaque candidat est essayé (placement puis vérification du cœur réellement utilisé). Sur une machine aux cœurs identiques, le CPU 0. `--cpu N` l'impose. Choix noté dans `conditions.cpu_un_coeur_choix` |
+| Mémoire | Avant un test qui réserve beaucoup de mémoire, SUBench compare son besoin + 512 Mio de marge à la mémoire disponible (`MemAvailable`). S'il manque de la place, le test est « non disponible » avec les deux valeurs, au lieu de risquer l'arrêt du programme par le système (Android tue le programme sans prévenir). Besoins comptés : empreintes 3 814 Mio, RAM 1 Gio, escalier 282 Mio, ZIP 768 Mio, accélérations 512 Mio, transferts GPU 512 Mio, vidéo 1 Gio, OCR 768 Mio (1 cœur) ou 1,5 Gio (tous cœurs) |
 | Test « tous les cœurs » | Un thread par CPU logique utilisable, chacun fixé sur son CPU |
 
 ## 4. Compilation de référence
@@ -211,7 +212,8 @@ Perte de performance : moyenne des 10 premières secondes contre les 10 dernièr
                "stockage": { "dossier_test", "systeme_fichiers", "disque", "modele", "lien_pcie_actuel", ... } },
   "topologie_coeurs": { "smt", "coeurs_physiques", "methode", "familles": [ { "nom", "cpus", "freq_max_mhz" } ] },
   "conditions": { "repos_atteint", "attente_repos_s", "temperature_depart_c", "alimentation", "gouverneur",
-                  "energie", "cpu_un_coeur", "endurance_s" },
+                  "energie", "cpu_un_coeur", "cpu_un_coeur_choix", "memoire_disponible_octets", "endurance_s",
+                  "temperature_batterie_depart_c" (Termux:API, si présent) },
   "tests": [ { "id", "nom", "famille", "methode", "mode", "threads",
                "fiche": { "charge", "mesure", "validation", "influence", "implementation" },
                "statut", "raison", "passes_prevues", "passes_faites", "similaire",

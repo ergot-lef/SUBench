@@ -350,7 +350,8 @@ typedef struct {
 
 static int setup_ocr(const test_def *t, contexte_t *c, void **etat, passe_t *d)
 {
-    (void)t; (void)c;
+    (void)c;
+    if (exiger_memoire(d, (t->threads > 1 ? 1536.0 : 768.0) * MIO) != 0) return -1;   /* pages 600 DPI + Tesseract par thread */
     ocr_t *o = calloc(1, sizeof *o);
     dossier_donnees(o->donnees, sizeof o->donnees);
     char modele[PATH_MAX + 32];

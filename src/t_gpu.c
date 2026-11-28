@@ -400,6 +400,7 @@ typedef struct { tampon_gpu_t hote, gpu; } transfert_t;
 
 static int setup_transfert(const test_def *t, contexte_t *ctx, void **etat, passe_t *d)
 {
+    if (exiger_memoire(d, 512.0 * MIO) != 0) return -1;
     (void)t; (void)ctx;
     if (gpu_ouvrir() != 1) {
         passe_echec(d, strncmp(G.raison, "echec", 5) == 0 ? STATUT_ECHEC : STATUT_NON_DISPONIBLE, "%s", G.raison);

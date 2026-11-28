@@ -135,6 +135,7 @@ static int recevoir(AVCodecContext *c, AVPacket *pk, flux_t *f)
 
 static int setup_video(const test_def *t, contexte_t *c, void **etat, passe_t *d)
 {
+    if (exiger_memoire(d, 1024.0 * MIO) != 0) return -1;      /* clip de 150 images 1080p + encodeur */
     (void)c; (void)etat;
     av_log_set_level(AV_LOG_ERROR);
     const vid_cfg_t *cfg = &CFG[t->arg];

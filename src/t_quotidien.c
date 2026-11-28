@@ -21,6 +21,7 @@ void remplir_hash(uint8_t *buf)
 
 static int setup_hash(const test_def *t, contexte_t *c, void **etat, passe_t *d)
 {
+    if (exiger_memoire(d, (double)HASH_OCTETS) != 0) return -1;
     (void)t; (void)c;
     hash_t *h = calloc(1, sizeof *h);
     h->buf = alloc_alignee(HASH_OCTETS, 2 * MIO);
@@ -214,6 +215,7 @@ typedef struct { corpus_t corpus; uint8_t *sortie[ZIP_NB]; } zip_t;
 
 static int setup_zip(const test_def *t, contexte_t *c, void **etat, passe_t *d)
 {
+    if (exiger_memoire(d, 768.0 * MIO) != 0) return -1;      /* corpus, archive, fichiers relus */
     (void)t; (void)c;
     zip_t *z = calloc(1, sizeof *z);
     if (construire_corpus(&z->corpus) != 0) {

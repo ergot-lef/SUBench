@@ -558,6 +558,7 @@ static int setup_accel(const test_def *t, contexte_t *c, void **etat, passe_t *d
 {
     (void)c;
     detecter();
+    if (t->arg <= 2 && exiger_memoire(d, 2.0 * ACC_OCTETS) != 0) return -1;
     if (t->arg == 0 && !aes_auto_test()) {
         passe_echec(d, STATUT_INVALIDE, "invalide : l'AES de reference ne donne pas le vecteur FIPS-197");
         return -1;

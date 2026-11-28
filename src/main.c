@@ -214,7 +214,13 @@ int main(int argc, char **argv)
     memset(&ctx, 0, sizeof ctx);
     ctx.profil = profil;
     ctx.nb_cpus = sys_cpus_utilisables(ctx.cpus, 1024);
-    ctx.cpu_un = cpu_choisi >= 0 ? cpu_choisi : ctx.cpus[0];
+    char choix_un[160];
+    if (cpu_choisi >= 0) {
+        ctx.cpu_un = cpu_choisi;
+        snprintf(choix_un, sizeof choix_un, "impose par --cpu : CPU %d", cpu_choisi);
+    } else {
+        ctx.cpu_un = sys_cpu_le_plus_rapide(ctx.cpus, ctx.nb_cpus, choix_un, sizeof choix_un);
+    }
     snprintf(ctx.dossier, sizeof ctx.dossier, "%s", dossier);
     ctx.oui = oui;
     ctx.endurance_s = filtre ? 60 : profil == PROFIL_COMPLET ? 600 : profil == PROFIL_STANDARD ? 300 : 60;
@@ -237,11 +243,15 @@ int main(int argc, char **argv)
         char tmp[8];
         if (!fgets(tmp, sizeof tmp, stdin)) return 0;
     }
+    printf("Tests sur 1 coeur : %s\n", choix_un);
     double attente;
     int repos;
     attendre_repos(&attente, &repos);
     capteurs_t cap0;
     sys_capteurs(&cap0);
+    double temp_bat0 = -1;
+    char etat_bat[32];
+    sys_batterie_termux(&temp_bat0, etat_bat, sizeof etat_bat);
 
     /* ---------------- fichiers de sortie */
     mkdir(sortie, 0755);
@@ -287,6 +297,9 @@ int main(int argc, char **argv)
     fputs(", \"gouverneur\": ", json); json_chaine(json, sys_gouverneur());
     fputs(", \"energie\": ", json); json_chaine(json, sys_statut_energie());
     fputs(", \"cpu_un_coeur\": ", json); json_nombre(json, ctx.cpu_un);
+    fputs(", \"cpu_un_coeur_choix\": ", json); json_chaine(json, choix_un);
+    fputs(", \"memoire_disponible_octets\": ", json); json_nombre(json, sys_memoire_disponible());
+    if (temp_bat0 >= 0) { fputs(", \"temperature_batterie_depart_c\": ", json); json_nombre(json, temp_bat0); }
     fputs(", \"endurance_s\": ", json); json_nombre(json, ctx.endurance_s);
     fputs(", \"capteur_disque\": ", json); json_chaine(json, ctx.disque_temp);
     fputs("},\n\"tests\": [\n", json);
@@ -317,7 +330,12 @@ int main(int argc, char **argv)
     gpu_fermer();
     video_liberer();
     double duree = maintenant() - debut;
-    fprintf(json, "\n],\n\"duree_totale_s\": ");
+    double temp_bat1 = -1;
+    char etat_fin[32];
+    if (temp_bat0 >= 0) sys_batterie_termux(&temp_bat1, etat_fin, sizeof etat_fin);
+    fprintf(json, "\n],\n");
+    if (temp_bat1 >= 0) { fputs("\"temperature_batterie_fin_c\": ", json); json_nombre(json, temp_bat1); fputs(",\n", json); }
+    fputs("\"duree_totale_s\": ", json);
     json_nombre(json, duree);
     fputs("\n}\n", json);
     fclose(json);

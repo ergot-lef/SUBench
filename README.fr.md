@@ -55,7 +55,7 @@ make
 ./subench
 ```
 
-Laisser le téléphone sur la table, écran allumé, pendant le test (`termux-wake-lock` évite la mise en veille). Pour mesurer l'énergie, le débrancher : la mesure vient de la batterie. Particularités : pas d'attente du repos (Android cache la charge du CPU), encodage matériel par MediaCodec, GPU par le Vulkan du téléphone.
+Laisser le téléphone sur la table, écran allumé, pendant le test (`termux-wake-lock` évite la mise en veille). Pour mesurer l'énergie, le débrancher : la mesure vient de la batterie. Particularités : pas d'attente du repos (Android cache la charge du CPU), encodage matériel par MediaCodec, GPU par le Vulkan du téléphone. Garder Termux au premier plan : en arrière-plan, Android retire des cœurs au programme (« placement refusé » dans les résultats). Les tests « 1 cœur » prennent le cœur le plus rapide qu'Android autorise. Un test qui demande plus de mémoire que le téléphone n'en a de libre est marqué « non disponible » (les empreintes en mémoire demandent 3,8 Gio). Facultatif : installer l'appli **Termux:API** (F-Droid) et `pkg install termux-api` pour noter l'état et la température de la batterie au début et à la fin, puisqu'Android ferme ces capteurs aux applications.
 
 Sans option, un menu propose les profils :
 

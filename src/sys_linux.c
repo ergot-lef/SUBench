@@ -77,6 +77,95 @@ int sys_fixer_cpu(int cpu)
 
 int sys_cpu_courant(void) { return sched_getcpu(); }
 
+/* Cœur des tests « 1 cœur » : le plus rapide que le système laisse vraiment utiliser.
+ * Classement : capacité déclarée par le noyau, puis fréquence maximale, puis numéro.
+ * Chaque candidat est essayé (Android peut refuser un cœur selon l'état de l'appli). */
+int sys_cpu_le_plus_rapide(const int *cpus, int n, char *raison, size_t nr)
+{
+    int ordre[1024];
+    long long cap[1024], fmax[1024];
+    if (n > 1024) n = 1024;
+    for (int i = 0; i < n; i++) {
+        ordre[i] = i;
+        cap[i] = lire_entierf("/sys/devices/system/cpu/cpu%d/cpu_capacity", cpus[i]);
+        fmax[i] = lire_entierf("/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", cpus[i]);
+    }
+    for (int i = 1; i < n; i++)                 /* tri par insertion, stable */
+        for (int j = i; j > 0; j--) {
+            int a = ordre[j - 1], b = ordre[j];
+            int avant = cap[b] > cap[a] || (cap[b] == cap[a] && fmax[b] > fmax[a]);
+            if (!avant) break;
+            ordre[j - 1] = b;
+            ordre[j] = a;
+        }
+    cpu_set_t sauve;
+    int a_sauve = sched_getaffinity(0, sizeof sauve, &sauve) == 0;
+    int choisi = -1, refuses = 0;
+    for (int k = 0; k < n && choisi < 0; k++) {
+        int c = cpus[ordre[k]];
+        if (sys_fixer_cpu(c) == 0) {
+            double t0 = maintenant();
+            volatile unsigned long x = 0;
+            while (maintenant() - t0 < 0.02) x++;
+            if (sched_getcpu() == c) { choisi = c; break; }
+        }
+        refuses++;
+    }
+    if (a_sauve) sched_setaffinity(0, sizeof sauve, &sauve);
+    if (choisi < 0) {
+        choisi = cpus[0];
+        snprintf(raison, nr, "aucun coeur n'accepte le placement : CPU %d par defaut", choisi);
+    } else if (cap[0] >= 0 && n > 1 && cap[ordre[0]] == cap[ordre[n - 1]] && fmax[ordre[0]] == fmax[ordre[n - 1]]) {
+        snprintf(raison, nr, "coeurs identiques : CPU %d", choisi);
+    } else {
+        snprintf(raison, nr, "coeur le plus rapide utilisable : CPU %d%s", choisi,
+                 refuses ? " (un coeur plus rapide est refuse par le systeme)" : "");
+    }
+    return choisi;
+}
+
+/* Mémoire disponible sans faire tuer d'autres programmes (MemAvailable), en octets ; -1 si inconnue. */
+double sys_memoire_disponible(void)
+{
+    FILE *m = fopen("/proc/meminfo", "r");
+    if (!m) return -1;
+    char l[256];
+    double r = -1;
+    while (fgets(l, sizeof l, m))
+        if (!strncmp(l, "MemAvailable:", 13)) {
+            r = atof(l + 13) * 1024.0;
+            break;
+        }
+    fclose(m);
+    return r;
+}
+
+/* Termux:API : état de la batterie d'un téléphone quand /sys/class/power_supply est fermé.
+ * Appel lent (plus d'une seconde) : seulement avant et après les tests, jamais pendant. */
+int sys_batterie_termux(double *temp_c, char *etat, size_t n)
+{
+    *temp_c = -1;
+    if (etat && n) etat[0] = 0;
+    if (access("/data/data/com.termux", F_OK) != 0) return -1;
+    FILE *p = popen("command -v termux-battery-status >/dev/null 2>&1 && timeout 8 termux-battery-status 2>/dev/null", "r");
+    if (!p) return -1;
+    char buf[2048];
+    size_t k = fread(buf, 1, sizeof buf - 1, p);
+    pclose(p);
+    buf[k] = 0;
+    char *t = strstr(buf, "\"temperature\"");
+    if (!t) return -1;
+    t = strchr(t, ':');
+    if (t) *temp_c = atof(t + 1);
+    char *pl = strstr(buf, "\"plugged\""), *st = strstr(buf, "\"status\"");
+    if (etat && n) {
+        int branche = pl && !strstr(pl, "UNPLUGGED") && strstr(pl, "PLUGGED");
+        int decharge = st && strstr(st, "DISCHARGING") && (!strchr(st, ',') || strstr(st, "DISCHARGING") < strchr(st, ','));
+        snprintf(etat, n, "%s", decharge || !branche ? "batterie" : "secteur");
+    }
+    return 0;
+}
+
 /* ------------------------------------------------------------ threads fixés */
 typedef struct {
     int idx, cpu, fixe, cpu_debut, cpu_fin;
@@ -358,14 +447,17 @@ double energie_ecart(double avant, double apres)
 /* ------------------------------------------------------------ alimentation */
 const char *sys_alimentation(void)
 {
+    static char termux[32];
     DIR *d = opendir("/sys/class/power_supply");
-    if (!d) return "inconnue";
-    int batterie = 0, decharge = 0, secteur = 0;
+    double tb;
+    if (!d) return sys_batterie_termux(&tb, termux, sizeof termux) == 0 ? termux : "inconnue";
+    int batterie = 0, decharge = 0, secteur = 0, lisible = 0;
     struct dirent *e;
     while ((e = readdir(d))) {
         if (e->d_name[0] == '.') continue;
         char type[32], st[32];
         if (lire_fichierf(type, sizeof type, "/sys/class/power_supply/%s/type", e->d_name) != 0) continue;
+        lisible = 1;
         if (strcmp(type, "Battery") == 0) {
             batterie = 1;
             if (lire_fichierf(st, sizeof st, "/sys/class/power_supply/%s/status", e->d_name) == 0 &&
@@ -376,6 +468,7 @@ const char *sys_alimentation(void)
         }
     }
     closedir(d);
+    if (!lisible && sys_batterie_termux(&tb, termux, sizeof termux) == 0) return termux;
     if (decharge) return "batterie";
     if (secteur) return "secteur";
     if (!batterie) return "secteur (pas de batterie)";
@@ -634,8 +727,13 @@ void sys_identite_json(FILE *f, const char *dossier)
     fputs("],\n", f);
     jkn(f, "coeurs_physiques", physiques, 1);
     jkn(f, "threads_par_coeur", physiques ? (double)n / physiques : 1, 1);
-    long long fmax = lire_entierf("/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", cpus[0]);
-    long long fmin = lire_entierf("/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_min_freq", cpus[0]);
+    long long fmax = -1, fmin = -1;              /* sur tous les cœurs : gros et petits n'ont pas les mêmes */
+    for (int i = 0; i < n; i++) {
+        long long a = lire_entierf("/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", cpus[i]);
+        long long b = lire_entierf("/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_min_freq", cpus[i]);
+        if (a > fmax) fmax = a;
+        if (b > 0 && (fmin < 0 || b < fmin)) fmin = b;
+    }
     jkn(f, "freq_max_mhz", fmax > 0 ? (double)fmax / 1000 : -1, 1);
     jkn(f, "freq_min_mhz", fmin > 0 ? (double)fmin / 1000 : -1, 1);
     jkv(f, "gouverneur", sys_gouverneur(), 1);
@@ -826,6 +924,24 @@ void sys_identite_json(FILE *f, const char *dossier)
     jkv(f, "lien_pcie_actuel", buf, 1);
     snprintf(buf, sizeof buf, "%s%s%s", vitmax, larmax[0] ? " x" : "", larmax);
     jkv(f, "lien_pcie_max", buf, 1);
+    /* SATA : vitesse négociée du lien (1,5 / 3 / 6 Gbit/s) et maximum du contrôleur */
+    char sata[64] = "", satamax[64] = "";
+    if (disque[0]) {
+        char chemin[PATH_MAX], lien[PATH_MAX];
+        snprintf(lien, sizeof lien, "/sys/block/%s", disque);
+        if (realpath(lien, chemin)) {
+            char *a = strstr(chemin, "/ata");
+            if (a) {
+                int num = atoi(a + 4);
+                if (num > 0) {
+                    lire_fichierf(sata, sizeof sata, "/sys/class/ata_link/link%d/sata_spd", num);
+                    lire_fichierf(satamax, sizeof satamax, "/sys/class/ata_link/link%d/hw_sata_spd_limit", num);
+                }
+            }
+        }
+    }
+    jkv(f, "lien_sata_actuel", sata, 1);
+    jkv(f, "lien_sata_max", satamax, 1);
     struct statvfs sv;
     double libre = -1;
     if (statvfs(dossier, &sv) == 0) libre = (double)sv.f_bavail * (double)sv.f_frsize;

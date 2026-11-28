@@ -245,3 +245,16 @@ void passe_echec(passe_t *p, statut_t s, const char *fmt, ...)
     vsnprintf(p->raison, sizeof p->raison, fmt, ap);
     va_end(ap);
 }
+
+/* Refuse un test plutôt que de se faire tuer par le système (Android tue le programme
+ * entier quand la mémoire manque, sans laisser d'erreur). Marge : 512 Mio. */
+int exiger_memoire(passe_t *d, double octets)
+{
+    double dispo = sys_memoire_disponible();
+    const double marge = 512.0 * 1024 * 1024;
+    if (dispo < 0 || octets + marge <= dispo) return 0;
+    passe_echec(d, STATUT_NON_DISPONIBLE,
+                "non disponible : memoire insuffisante (%.2f Gio necessaires + 0,5 Gio de marge, %.2f Gio disponibles)",
+                octets / 1073741824.0, dispo / 1073741824.0);
+    return -1;
+}

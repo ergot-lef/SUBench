@@ -8,7 +8,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
-#define SUBENCH_VERSION   "0.5.0"
+#define SUBENCH_VERSION   "0.5.1"
 #define SUBENCH_FORMAT    "subench-1"
 #define SUBENCH_GRAINE    0x5355424E43480001ULL   /* « SUBNCH » + 1 : graine globale */
 
@@ -167,6 +167,10 @@ void   sys_capteurs(capteurs_t *c);
 const char *sys_statut_energie(void);   /* "mesuré (powercap)" ou raison */
 int    sys_cpus_utilisables(int *cpus, int max);
 int    sys_fixer_cpu(int cpu);           /* 0 = ok */
+int    sys_cpu_le_plus_rapide(const int *cpus, int n, char *raison, size_t nr);
+double sys_memoire_disponible(void);     /* octets, -1 si inconnue */
+int    sys_batterie_termux(double *temp_c, char *etat, size_t n);
+int    exiger_memoire(passe_t *d, double octets);   /* 0 = assez ; sinon test non disponible */
 int    sys_cpu_courant(void);
 double sys_charge_cpu(double fenetre_s); /* charge moyenne en % sur la fenêtre */
 const char *sys_alimentation(void);     /* "secteur", "batterie", "inconnue" */
